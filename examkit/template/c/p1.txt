@@ -1,0 +1,15 @@
+% ── text file syntax ─────────────────────────────────────────────
+% '#NAME x0 x1 y0 y1 [skip=a/b] [cr=X | cr=X@y0-y1|X2] [cl=...]'
+%     starts a block: lines are matched in order to text rows detected in that
+%     region of the scan.  skip= drops detected rows (by index, see `ek rows`).
+%     cr / cl = inner right / left limit (e.g. a box edge), optionally per y-range.
+% Line prefixes (optional) in {...}:  n = not justified (short/last line)
+%     y=1234 x=150 r=900 fixed position (excluded from row matching)
+%     size=28 smaller font,  p=1850 right edge for the [N점] part
+% Markup: __underline__  ##boxed##  **bold**   'text»[3점]' puts [3점] right-aligned
+% '@BOGI' consumes the row where a 〈 보 기 〉 title sits (box is drawn in pN.py)
+% Lines starting with % are comments.
+#N 140 966 400 960
+{n}※ 시험시 유의사항 안내 ※
+1. 휴대폰 및 전자기기를 사용하거나 소지하면 __부정행__
+{n}__위로 간주되어 0점 처리__됩니다.

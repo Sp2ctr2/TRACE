@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# examkit runner.  Usage: examkit/ek <command> <exam-dir> [args]
+#   setup                      install deps + fonts (once per container)
+#   new     <dir>              create an exam folder from the template
+#   warp    <dir> [pages..]    straighten photos in <dir>/src -> <dir>/scan
+#   layout  <dir> [pages] [--force]  auto-detect divider/boxes/rows -> draft p{n}.py + c/p{n}.txt
+#   grid    <dir>              overview sheets with coordinate grid (grid*.jpg)
+#   rows    <dir> n x0 x1 y0 y1   list detected text rows in a region
+#   boxes   <dir> n            list ruled lines (box/divider positions) on page n
+#   crop    <dir> n x0 y0 x1 y1 out.png [scale]
+#   build   <dir> [name]       full pipeline -> <dir>/out/<name>.pdf + jpgs
+#   quick   <dir>              html+render only (fast preview, m*.png)
+#   check   <dir> [n]          side-by-side mine/original sheets (sheetNL/R.png)
+#   score   <dir>              worst-matching lines
+set -e
+KIT="$(cd "$(dirname "$0")" && pwd)"
+ENG="$KIT/engine"
+cmd="$1"; shift || true
+if [ "$cmd" = setup ]; then bash "$KIT/setup.sh"; exit; fi
+export EXAM="$(cd "$1" 2>/dev/null && pwd || echo "$1")"; shift || true
+export PYTHONPATH="$ENG:$EXAM"
+py() { python3 "$ENG/$1" "${@:2}"; }
+case "$cmd" in
+  new)   mkdir -p "$EXAM"; cp -r --update=none "$KIT/template/." "$EXAM/"; mkdir -p "$EXAM/src"; echo "created $EXAM (put photos in src/)";;
+  warp)  py warp.py "$@";;
+  layout) py layout.py "$@";;
+  grid)  py grid.py "$@";;
+  rows)  py showrows.py "$@";;
+  boxes) py lines.py "$@";;
+  crop)  py crop.py "$@";;
+  quick) (cd "$EXAM" && python3 "$ENG/all.py" && node "$ENG/render.js");;
+  build)
+    NAME="${1:-$(python3 -c "import json;print(json.load(open('$EXAM/config.json')).get('title','exam'))")}"
+    cd "$EXAM"
+    python3 "$ENG/all.py"; node "$ENG/raw.js"; python3 "$ENG/opt2.py"
+    node "$ENG/render.js"; python3 "$ENG/measure.py" | tail -1
+    for i in 1 2 3; do python3 "$ENG/all.py"; node "$ENG/render.js"; python3 "$ENG/measure.py" | tail -1; done
+    python3 "$ENG/all.py"; mkdir -p "$EXAM/out"
+    node "$ENG/render.js" "" "$EXAM/out/$NAME.pdf"
+    pdftoppm -r 100 -jpeg -jpegopt quality=75 "$EXAM/out/$NAME.pdf" "$EXAM/out/$NAME"
+    echo "PDF: $EXAM/out/$NAME.pdf"; ls "$EXAM/out";;
+  check)
+    for n in ${1:-$(ls "$EXAM"/scan/w[0-9]*.png | sed 's/.*w\([0-9]*\).png/\1/' | sort -n)}; do
+      py sheet.py "$n" L "$EXAM/sheet${n}L.png" >/dev/null; py sheet.py "$n" R "$EXAM/sheet${n}R.png" >/dev/null; done
+    ls "$EXAM"/sheet*.png;;
+  score) py score.py "${1:-25}";;
+  *) sed -n '2,16p' "$0"; exit 1;;
+esac

@@ -1,0 +1,166 @@
+"""Strict QA gate.  Run after a render (boxes.json up to date).  Exit 1 on any FAIL.
+
+FAIL  placeholders left («row», [?점]) / unbalanced quotes / row-count mismatch
+FAIL  text crossing a box border, column divider or page frame
+FAIL  [점] not on one vertical line per column / choice ①-⑤ indent outliers
+FAIL  word spaces collapsed / answers-points-questions inconsistent / page count
+WARN  heavy squeeze (letter-spacing, scaleX, font shrink) / low match score vs scan
+Writes $EXAM/qa_report.txt and $EXAM/qa_lines.png (worst lines, mine above original).
+"""
+import json, os, re, glob, sys
+import numpy as np
+
+E = os.environ['EXAM']
+K = 1.115
+fails, warns = [], []
+F = lambda m: fails.append(m)
+Wn = lambda m: warns.append(m)
+
+meta = json.load(open(E + '/meta.json'))
+bx = json.load(open(E + '/boxes.json'))
+cfg = json.load(open(E + '/config.json')) if os.path.exists(E + '/config.json') else {}
+lines = {k: v for k, v in bx.items() if not k.startswith('__')}
+rules = {int(k[7:]): v for k, v in bx.items() if k.startswith('__rules')}
+
+# ---------- source files
+cfiles = sorted(glob.glob(E + '/c/p*.txt'), key=lambda p: int(re.findall(r'\d+', os.path.basename(p))[0]))
+for f in cfiles:
+    txt = open(f, encoding='utf-8').read()
+    body = '\n'.join(l for l in txt.split('\n') if not l.startswith('%'))
+    name = os.path.basename(f)
+    if '«row' in body: F(f'{name}: 텍스트 미입력 자리(«row …») {body.count("«row")}개')
+    if '[?점]' in body: F(f'{name}: 배점 미입력 [?점] {body.count("[?점]")}개')
+    dq = body.count('"') + body.count('“') + body.count('”')
+    sq = body.count("'") + body.count('‘') + body.count('’')
+    if dq % 2: F(f'{name}: 큰따옴표 짝이 안 맞음 (총 {dq}개) — 여는/닫는 따옴표 누락 확인')
+    if sq % 2: F(f'{name}: 작은따옴표 짝이 안 맞음 (총 {sq}개)')
+
+log = open(E + '/all.log').read() if os.path.exists(E + '/all.log') else ''
+for m in re.finditer(r'\[p(\d+) (\S+)\] rows (\d+) vs lines (\d+)', log):
+    F(f'{m.group(1)}쪽 블록 {m.group(2)}: 감지된 줄 {m.group(3)}개 ≠ 텍스트 줄 {m.group(4)}개')
+
+nscan = len(glob.glob(E + '/scan/w[0-9]*.png'))
+npy = len(glob.glob(E + '/p[0-9]*.py'))
+has_ans = bool(cfg.get('answers'))
+if nscan and npy - (1 if has_ans else 0) != nscan:
+    F(f'쪽 수 불일치: 스캔 {nscan}쪽, 페이지 파일 {npy}개' + (' (정답쪽 포함)' if has_ans else ''))
+
+# ---------- geometry
+def body_line(k, v):
+    return ':' in k and not any(t in k for t in (':f1', ':f2', ':school', ':cont', 'h:', ':t'))
+for k, v in lines.items():
+    if not body_line(k, v) or k.startswith('h:'): continue
+    pg = v.get('page'); rr = rules.get(pg, [])
+    yc0 = v['y0'] + 0.3 * (v['y1'] - v['y0']); yc1 = v['y1'] - 0.3 * (v['y1'] - v['y0'])
+    for r in rr:
+        if r['k'] == 'vl' or r['k'] == 'rc':
+            xs = [r['x0'] + 1.5] if r['k'] == 'vl' else [r['x0'] + 1.5, r['x1'] - 1.5]
+            if not (yc1 > r['y0'] + 3 and yc0 < r['y1'] - 3): continue
+            for xb in xs:
+                if v['x0'] + 2 < xb < v['x1'] - 2:
+                    F(f"{pg}쪽 {k}: 글자가 세로선/박스 테두리(x={xb:.0f})를 넘음 — “{v['text'][:22]}…”"); break
+        if r['k'] in ('rc', 'hl'):
+            ys = [r['y0'] + 1.2] if r['k'] == 'hl' else ([] if r.get('notop') else [r['y0'] + 1.2]) + [r['y1'] - 1.2]
+            for yb in ys:
+                if yc0 < yb < yc1 and v['x0'] < r['x1'] - 2 and v['x1'] > r['x0'] + 2:
+                    F(f"{pg}쪽 {k}: 글자가 가로선(y={yb:.0f})과 겹침 — “{v['text'][:22]}…”"); break
+
+# ---------- [점] alignment and choice indent
+from collections import defaultdict
+pts = defaultdict(list)
+for k, v in lines.items():
+    if k.endswith('p') and re.match(r'^\[\d점\]$', v['text'].strip()) and meta.get(k[:-1], {}).get('role') == 'stem':
+        pts[(v['page'], v['x1'] > 1000)].append((k, v['x1']))
+for g, L in pts.items():
+    med = np.median([x for _, x in L])
+    for k, x in L:
+        if abs(x - med) > 3: F(f'{g[0]}쪽 {k}: [점] 위치가 단 기준선에서 {x - med:+.1f}px 벗어남')
+ch = defaultdict(list)
+for k, v in lines.items():
+    if re.match(r'^[①②③④⑤]', v['text']) and meta.get(k, {}).get('role') == 'choice' and not meta.get(k, {}).get('fx'):
+        ch[(v['page'], v['x0'] > 990)].append((k, v['x0']))
+for g, L in ch.items():
+    xs = np.array([x for _, x in L]); med = np.median(xs)
+    for k, x in L:
+        if 4 < abs(x - med) < 60: F(f'{g[0]}쪽 {k}: 선지 시작 위치가 다른 선지와 {x - med:+.1f}px 다름')
+
+# ---------- spacing quality
+for k, v in lines.items():
+    if not body_line(k, v): continue
+    t = v['text']
+    if ' ' in t.strip() and v['ws'] < -2.5: F(f"{v['page']}쪽 {k}: 단어 간격이 사라짐(ws={v['ws']:.1f}) — “{t[:22]}…”")
+    if v['ls'] < -1.6: Wn(f"{v['page']}쪽 {k}: 자간 매우 좁음(ls={v['ls']:.1f}) — “{t[:22]}…”")
+    m = re.search(r'scaleX\(([\d.]+)\)', v['tf'])
+    if m and float(m.group(1)) < 0.86: Wn(f"{v['page']}쪽 {k}: 장평 {float(m.group(1)):.2f}")
+    if v['fs'] and v['fs'] < 26.5: Wn(f"{v['page']}쪽 {k}: 글자 크기 축소 {v['fs']:.1f}px")
+    if v['ls'] > 4.5: Wn(f"{v['page']}쪽 {k}: 자간 과도(ls={v['ls']:.1f})")
+
+# ---------- answers / points vs questions
+stems = {}
+for k, v in lines.items():
+    m = re.match(r'^(\d+)\.', v['text'])
+    if m and meta.get(k, {}).get('role') == 'stem': stems.setdefault(int(m.group(1)), k)
+ptsq = {}
+for k, v in lines.items():
+    if k.endswith('p'):
+        m = re.match(r'^\[(\d)점\]$', v['text'].strip())
+        if m and k[:-1] in meta:
+            # attach to nearest preceding stem on same page/column
+            pass
+if stems:
+    nq = max(stems)
+    missing = [i for i in range(1, nq + 1) if i not in stems]
+    if missing: F(f'발문 번호 누락/인식 실패: {missing}')
+    if has_ans:
+        if len(cfg['answers']) != nq: F(f'정답 개수 {len(cfg["answers"])} ≠ 문항 수 {nq}')
+        if len(cfg.get('points', [])) != nq: F(f'배점 개수 {len(cfg.get("points", []))} ≠ 문항 수 {nq}')
+        if cfg.get('points') and sum(cfg['points']) != 100: Wn(f'배점 합계 {sum(cfg["points"])}점 (100 아님)')
+        if any(a not in (1, 2, 3, 4, 5) for a in cfg['answers']): F('정답에 1~5 이외 값이 있음')
+        # points in text, in question order
+        alltxt = '\n'.join(open(f, encoding='utf-8').read() for f in cfiles)
+        tp = [int(x) for x in re.findall(r'\[(\d)점\]', alltxt)]
+        if len(tp) == len(cfg.get('points', [])) and tp != cfg['points']:
+            bad = [i + 1 for i, (a, b) in enumerate(zip(tp, cfg['points'])) if a != b]
+            F(f'시험지 [N점] 과 config.points 불일치: 문항 {bad}')
+
+# ---------- match score vs scan (warn) + worst-line sheet
+try:
+    import cv2
+    _g = np.exp(-0.5 * (np.arange(-12, 13) / 3.0) ** 2); _g /= _g.sum()
+    O, M, res = {}, {}, []
+    for k, mt in meta.items():
+        if mt.get('kind') not in ('j', 'n', 'L') or k not in lines: continue
+        n = mt['n']
+        if n not in O:
+            O[n] = (cv2.imread(E + f'/scan/w{n}.png', 0) < 115).astype(np.float32)
+            m = cv2.resize(cv2.imread(E + f'/m{n}.png', 0), (1980, 2805))
+            m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, 70 - 70 / K]]), (1980, 2800), borderValue=255)
+            M[n] = (m < 140).astype(np.float32)
+        x0 = int(mt['l']) - 6; x1 = int(mt['r']) + 6; y = mt['y']
+        a = np.convolve(O[n][int(y - 15):int(y + 15), x0:x1].sum(0), _g, 'same'); b = np.convolve(M[n][int(y - 15):int(y + 15), x0:x1].sum(0), _g, 'same')
+        a -= a.mean(); b -= b.mean()
+        res.append((float((a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-9)), k))
+    res.sort()
+    low = [(s, k) for s, k in res if s < 0.0]
+    if low: Wn(f'원본과 배치가 크게 다른 줄 {len(low)}개 (연필 자국 때문일 수 있음): ' + ', '.join(k for _, k in low[:20]))
+    if res:
+        rows_ = []
+        Mc = {}
+        for s, k in res[:16]:
+            mt = meta[k]; n = mt['n']; y = mt['y']
+            o = cv2.imread(E + f'/scan/wc{n}.png')[int(y - 20):int(y + 20), int(mt['x0']) - 10:int(mt['x1']) + 15]
+            if n not in Mc: Mc[n] = cv2.resize(cv2.imread(E + f'/m{n}.png'), (1980, 2805))
+            ys = 70 + (y - 70) * K
+            mm = cv2.resize(Mc[n][int(ys - 22):int(ys + 22), int(mt['x0']) - 10:int(mt['x1']) + 15], (o.shape[1], o.shape[0]))
+            lab = np.full((14, o.shape[1], 3), 255, np.uint8); cv2.putText(lab, f'{k} {s:.2f}', (2, 12), 0, .4, (0, 0, 255), 1)
+            rows_ += [lab, mm, o]
+        Wd = max(r.shape[1] for r in rows_)
+        cv2.imwrite(E + '/qa_lines.png', np.vstack([np.pad(r, ((0, 0), (0, Wd - r.shape[1]), (0, 0)), constant_values=255) for r in rows_]))
+except Exception as ex:
+    Wn(f'점수 계산 생략: {ex}')
+
+rep = ['QA ' + ('FAIL' if fails else 'PASS') + f'  (fail {len(fails)}, warn {len(warns)})']
+rep += ['FAIL  ' + m for m in fails] + ['WARN  ' + m for m in warns]
+open(E + '/qa_report.txt', 'w').write('\n'.join(rep) + '\n')
+print('\n'.join(rep[:60]) + ('\n…' if len(rep) > 60 else ''))
+sys.exit(1 if fails else 0)

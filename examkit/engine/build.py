@@ -80,6 +80,13 @@ def textline(x, yc, html, w=None, size=30, cls="", key="", meta=None):
         if role in ('stem', 'choice'): ls, ws = QLS, QWS
         if role == 'choice' and tg['tl'] is not None: tg = dict(tg, tl=tg['tl'] + CHDX)
         xl = tg['tl'] if tg['tl'] is not None else x
+        _y = meta['y'] if meta else None
+        if _y is not None:
+            for (rx0, ry0, rx1, ry1) in RECTS:
+                if ry0 + 5 < _y < ry1 - 5 and rx0 - 15 <= xl <= rx1:
+                    xl = max(xl, rx0 + BOXPAD); tg = dict(tg, tr=min(tg['tr'], rx1 - BOXPAD)); break
+            colr = (DIVX[0] - BOXPAD) if xl < DIVX[0] else (1892 - BOXPAD)
+            tg = dict(tg, tr=min(tg['tr'], colr))
         _pp = TGT.get(key + 'p', {}).get('pr')
         if _pp: _pp = PRCOL.get(key.split(':')[0] + ('R' if _pp > 1300 else 'L'), _pp)
         tr = tg["tr"] if kind != "s" else ((_pp - 89) if _pp else tg["tr"])
@@ -115,7 +122,11 @@ def rtext(xr, yc, html, size=30, cls="", key="", meta=None):
     top = Y(yc) - size * 0.56
     return f'<div class="ln ra {cls}" data-id="{key}" style="right:{1980 - xr:.1f}px;top:{top:.1f}px;font-size:{size}px">{html}</div>'
 
-def rect(x0, y0, x1, y1, bw=2.5, cls="", top=True):
+RECTS = []
+DIVX = [984]
+BOXPAD = 12
+def rect(x0, y0, x1, y1, bw=2.5, cls="", top=True, track=True):
+    if track: RECTS.append((x0, y0, x1, y1))
     if not top:
         return (f'<div class="rc" style="left:{x0}px;top:{Y(y0):.1f}px;width:{x1-x0}px;height:{(y1-y0)*K:.1f}px;border-width:{bw}px;border-top:none"></div>')
     return f'<div class="rc {cls}" style="left:{x0}px;top:{Y(y0):.1f}px;width:{x1-x0}px;height:{(y1-y0)*K:.1f}px;border-width:{bw}px"></div>'
@@ -128,6 +139,7 @@ def vline(x, y0, y1, bw=2.5):
 
 def bogi(x0, y0, x1, y1, title="〈 보 기 〉", tx=None, gap=None, bw=2.5, size=30):
     """box whose top border passes through title row center y0"""
+    RECTS.append((x0, y0, x1, y1))
     tx = tx if tx is not None else (x0 + x1) / 2
     gap = gap or 200
     s = f'<div class="rc" style="left:{x0}px;top:{Y(y0):.1f}px;width:{x1-x0}px;height:{(y1-y0)*K:.1f}px;border-width:{bw}px;border-top:none"></div>'
@@ -136,7 +148,8 @@ def bogi(x0, y0, x1, y1, title="〈 보 기 〉", tx=None, gap=None, bw=2.5, siz
     return s
 
 def frame(n, total, divider_top=70, cont=None, divx=984, cont_y=2290):
-    s = rect(88, 70, 1892, 2362, 4)
+    RECTS.clear(); DIVX[0] = divx
+    s = rect(88, 70, 1892, 2362, 4, track=False)
     s += vline(divx, divider_top, 2362, 3)
     if cont: s += rtext(1860, cont_y, f'[{cont}]', 34, "gb", key=f"{n}:cont")
     s += textline(165, 2417, '* 이 시험문제는 저작권법에 의해 보호받는 저작물이므로 전재와 복제가', 703, size=24, cls="g j", key=f"{n}:f1")
@@ -147,7 +160,7 @@ def frame(n, total, divider_top=70, cont=None, divx=984, cont_y=2290):
     return s
 
 def header(title, subj, date):
-    s = rect(123, 102, 1876, 388, 3) + hline(123, 1876, 302, 3)
+    s = rect(123, 102, 1876, 388, 3, track=False) + hline(123, 1876, 302, 3)
     s += textline(445, 176, title, 1085, size=57, cls="ttl2 j", key="h:t")
     s += textline(815, 261, subj, 368, size=57, cls="ttl2 j", key="h:s")
     s += f'<div class="datebox" style="left:150px;width:585px;top:{Y(312):.1f}px;height:{63*K:.1f}px">{date}</div>'

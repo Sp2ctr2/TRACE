@@ -18,8 +18,16 @@ const exe = require('./chrome.js');
       const r0 = sec.getBoundingClientRect();
       sec.querySelectorAll('.ln[data-id]').forEach(el => {
         const r = el.getBoundingClientRect();
-        out[el.dataset.id] = { x0: (r.left - r0.left) * S, y0: (r.top - r0.top) * S, x1: (r.right - r0.left) * S, y1: (r.bottom - r0.top) * S, j: el.classList.contains('j'), ra: el.classList.contains('ra') };
+        const cs = getComputedStyle(el);
+        out[el.dataset.id] = { x0: (r.left - r0.left) * S, y0: (r.top - r0.top) * S, x1: (r.right - r0.left) * S, y1: (r.bottom - r0.top) * S,
+          j: el.classList.contains('j'), ra: el.classList.contains('ra'), page: [...document.querySelectorAll('section.page')].indexOf(sec) + 1,
+          ls: parseFloat(cs.letterSpacing) || 0, ws: parseFloat(cs.wordSpacing) || 0, fs: parseFloat(el.style.fontSize) || 0,
+          tf: el.style.transform || '', role: el.dataset.r || '', text: el.textContent };
       });
+      const rules = [];
+      sec.querySelectorAll('.rc,.hl,.vl').forEach(el => { const r = el.getBoundingClientRect();
+        rules.push({ k: el.className.split(' ')[0], x0: (r.left - r0.left) * S, y0: (r.top - r0.top) * S, x1: (r.right - r0.left) * S, y1: (r.bottom - r0.top) * S, notop: el.style.borderTopStyle === 'none' || el.style.borderTop === 'none' }); });
+      out['__rules' + ([...document.querySelectorAll('section.page')].indexOf(sec) + 1)] = rules;
     });
     return out;
   });

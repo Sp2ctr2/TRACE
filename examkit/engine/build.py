@@ -116,7 +116,7 @@ def textline(x, yc, html, w=None, size=30, cls="", key="", meta=None):
         cls2 = " ".join(c_ for c_ in cls.split() if c_ not in ('j', 'mx', 'shr')) + " fin"
         st = (f"left:{xl:.1f}px;top:{Y(yc) - size * 0.56:.1f}px;font-size:{size}px;letter-spacing:{ls:.2f}px;word-spacing:{ws:.2f}px;"
               f"--tr:{tr:.1f};--tl:{xl:.1f};--k:{kind};")
-        return f'<div class="ln {cls2}" data-k="{kind}" data-r="{role}" data-id="{key}" style="{st}">{html}</div>'
+        return f'<div class="ln {cls2}" data-k="{kind}" data-r="{role}" data-e="{1 if _is_eng(html) else 0}" data-id="{key}" style="{st}">{html}</div>'
     pl = PLACE.get(key)
     if pl and pl['sc'] >= PTHR and 'nopl' not in cls and ('j' in cls.split() or not cls.strip() or 'hb' in cls.split() or 'shr' in cls.split()):
         x = pl['x']; w = None
@@ -424,12 +424,12 @@ document.querySelectorAll('.ln.fin').forEach(function(el){var pg=el.closest('.pg
 var tr=parseFloat(el.style.getPropertyValue('--tr'));var k=el.dataset.k;var fs=parseFloat(el.style.fontSize);
 var t=el.textContent;var s=(t.match(/[ \u00a0]/g)||[]).length;var n=t.length;
 function right(){return (el.getBoundingClientRect().right-pg.left)/Z;}
-var ws=parseFloat(el.style.wordSpacing)||0, ls=parseFloat(el.style.letterSpacing)||0;
-(function(){var lft=(el.getBoundingClientRect().left-pg.left)/Z;var need=(tr-right())/(n-1)+ls;if(need<-1.9){ls=Math.min(ls,0.4);el.style.letterSpacing=ls+'px';if(s>0){ws=Math.min(ws,4);el.style.wordSpacing=ws+'px';}var w=right()-lft;var sc=(tr-lft)/w;el.style.transformOrigin='0 50%%';el.style.transform='scaleX('+sc+')';el.dataset.sx=sc;}})();
+var ws=parseFloat(el.style.wordSpacing)||0, ls=parseFloat(el.style.letterSpacing)||0; var cap=el.dataset.e=='1'?Math.max(ls+0.8,1.0):3.2;
+(function(){var lft=(el.getBoundingClientRect().left-pg.left)/Z;var need=(tr-right())/(n-1)+ls;if(need<-1.9){ls=Math.min(ls,-1.0);el.style.letterSpacing=ls+'px';if(s>0){ws=Math.min(ws,4);el.style.wordSpacing=ws+'px';}var w=right()-lft;var sc=(tr-lft)/w;el.style.transformOrigin='0 50%%';el.style.transform='scaleX('+sc+')';el.dataset.sx=sc;}})();
 if(el.dataset.sx){return;}
 if(el.dataset.r=='stem'&&k=='n'&&right()>tr+0.5){ls=Math.min(ls,0.3);ws=Math.min(ws,3);el.style.letterSpacing=ls+'px';el.style.wordSpacing=ws+'px';var lft=(el.getBoundingClientRect().left-pg.left)/Z;if(right()>tr+0.5){var sc=(tr-lft)/(right()-lft);el.style.transformOrigin='0 50%%';el.style.transform='scaleX('+sc+')';el.dataset.sx=sc;return;}}
 for(var it=0;it<6;it++){var d=tr-right();
- if(k=='j'){ if(Math.abs(d)<0.4)break; var nl=ls+d/(n-1); if(nl<-1.3&&!el._ext){el._ext=1;tr+=Math.min(5,(-1.3-nl)*(n-1));continue;} if(nl<-2.2){var rem=(nl+2.2)*(n-1); nl=-2.2; if(s>0){ws=Math.max(1.0,ws+rem/s);el.style.wordSpacing=ws+'px';}} else if(nl>3.2){var rem=(nl-3.2)*(n-1); nl=3.2; if(s>0){ws=ws+rem/s;el.style.wordSpacing=ws+'px';}} ls=nl; el.style.letterSpacing=ls+'px';}
+ if(k=='j'){ if(Math.abs(d)<0.4)break; var nl=ls+d/(n-1); if(nl<-1.3&&!el._ext){el._ext=1;tr+=Math.min(5,(-1.3-nl)*(n-1));continue;} if(nl<-2.2){var rem=(nl+2.2)*(n-1); nl=-2.2; if(s>0){ws=Math.max(1.0,ws+rem/s);el.style.wordSpacing=ws+'px';}} else if(nl>cap){var rem=(nl-cap)*(n-1); nl=cap; if(s>0){ws=ws+rem/s;el.style.wordSpacing=ws+'px';}} ls=nl; el.style.letterSpacing=ls+'px';}
  else { if(d>=-0.4)break; ls+=d/(n-1); if(ls<-2.2){ls=-2.2;} el.style.letterSpacing=ls+'px';}}
 var ov=right()-tr; if(ov>1){var w0=el.getBoundingClientRect().width/Z; el.style.transformOrigin='0 50%%'; el.style.transform='scaleX('+((w0-ov)/w0)+')';}
 });

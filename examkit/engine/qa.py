@@ -116,7 +116,7 @@ if stems:
     if has_ans:
         if len(cfg['answers']) != nq: F(f'정답 개수 {len(cfg["answers"])} ≠ 문항 수 {nq}')
         if len(cfg.get('points', [])) != nq: F(f'배점 개수 {len(cfg.get("points", []))} ≠ 문항 수 {nq}')
-        if cfg.get('points') and sum(cfg['points']) != 100: Wn(f'배점 합계 {sum(cfg["points"])}점 (100 아님)')
+        if cfg.get('points') and sum(cfg['points']) + cfg.get('essay_points', 0) != 100: Wn(f'배점 합계 {sum(cfg["points"]) + cfg.get("essay_points", 0)}점 (100 아님, 서술형은 config.essay_points)')
         if any(a not in (1, 2, 3, 4, 5) for a in cfg['answers']): F('정답에 1~5 이외 값이 있음')
         # points in text, in question order
         alltxt = '\n'.join(open(f, encoding='utf-8').read() for f in cfiles)

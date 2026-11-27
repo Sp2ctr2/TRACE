@@ -15,7 +15,7 @@ def orig(n):
         o = cv2.imread(R + f'w{n}.png', 0); b = (o < 115).astype(np.uint8)
         v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 45)))
         h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (120, 1)))
-        O[n] = (b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))).astype(np.float32)
+        O[n] = __import__('rowdet').apply_masks((b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))).astype(np.float32), n)
     return O[n]
 def raw(n):
     if n not in RW:

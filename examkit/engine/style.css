@@ -39,3 +39,9 @@ b{font-weight:400}
 table.ak{position:absolute;border-collapse:collapse;font-family:"HANBatang";font-size:36px;width:480px}
 table.ak th,table.ak td{border:2.5px solid #111;text-align:center;height:82px;padding:0}
 table.ak th{font-family:"Nanum Gothic";font-weight:800;font-size:32px;background:#e8e8e8}
+.tb{letter-spacing:1px;word-spacing:4px}
+.ft-times{font-family:"Liberation Serif","HANBatang",serif}
+.ft-gothic{font-family:"Nanum Gothic","HANBatang",sans-serif;font-weight:400}
+img.pic{image-rendering:auto}
+i{font-style:italic}
+.pg .ln.ft-times,.pg .ln .ft-times{-webkit-text-stroke:0.12px #111}

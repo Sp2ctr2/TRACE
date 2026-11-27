@@ -156,7 +156,7 @@ def analyse(n):
 
 
 import glob as _g
-TOTAL = len(_g.glob(E + '/scan/w[0-9]*.png'))
+TOTAL = len([p for p in _g.glob(E + '/scan/w[0-9]*.png') if '_raw' not in p])
 def CONT(n):
     if n >= TOTAL: return None
     return '뒷면 계속' if n % 2 else '다음 장 계속'
@@ -207,7 +207,7 @@ def emit(page, o, force=False):
 if __name__ == '__main__':
     args = [a for a in sys.argv[1:] if a != '--force']; force = '--force' in sys.argv
     import glob
-    pages = [int(a) for a in args] or sorted(int(os.path.basename(p)[1:-4]) for p in glob.glob(E + '/scan/w[0-9]*.png'))
+    pages = [int(a) for a in args] or sorted(int(os.path.basename(p)[1:-4]) for p in glob.glob(E + '/scan/w[0-9]*.png') if '_raw' not in p)
     for n in pages:
         pg, o = analyse(n)
         print(f'page {n}: divx={pg["divx"]} top={pg["divider_top"]}',

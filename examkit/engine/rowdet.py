@@ -2,6 +2,14 @@ import cv2,numpy as np
 import os
 R=os.environ['EXAM']+'/scan/'
 _c={}
+import json as _json
+MASKS={}
+_mp=os.environ['EXAM']+'/masks.json'
+if os.path.exists(_mp):
+    MASKS={int(k):v for k,v in _json.load(open(_mp)).items()}
+def apply_masks(img,n,val=0):
+    for (a,b_,c,d) in MASKS.get(n,[]): img[int(b_):int(d),int(a):int(c)]=val
+    return img
 def ink(n):
     if n not in _c:
         o=cv2.imread(R+f'w{n}.png',0); b=(o<110).astype(np.uint8)
@@ -13,7 +21,7 @@ def ink(n):
         _c[n]=t
     return _c[n]
 def rows(n,x0,x1,y0,y1,thr=6,minh=11):
-    t=ink(n)[:,x0:x1]
+    t=apply_masks(ink(n).copy(),n)[:,x0:x1]
     p=np.convolve(t.sum(1).astype(float),np.ones(5)/5,'same')
     out=[];inr=False
     for y in range(y0,y1):
@@ -36,3 +44,14 @@ def rows(n,x0,x1,y0,y1,thr=6,minh=11):
         rr=segs[-1][1]
         res.append(dict(y=(a+c)/2,top=a,bot=c,l=int(l+x0),r=int(rr+x0)))
     return res
+
+def segments(n,y,x0,x1,gap=36,half=15):
+    """ink segments (x ranges) on the text row centred at y, separated by gaps > gap"""
+    t=apply_masks(ink(n).copy(),n)[int(y-half):int(y+half),x0:x1]
+    cs=np.where(t.sum(0)>0)[0]
+    if not len(cs): return []
+    out=[];s=cs[0];p=cs[0]
+    for x in cs[1:]:
+        if x-p>gap: out.append((s+x0,p+x0)); s=x
+        p=x
+    out.append((s+x0,p+x0)); return out

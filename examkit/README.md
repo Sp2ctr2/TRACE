@@ -46,6 +46,21 @@ examkit/ek score WORK/수학             # 원본과 가장 안 맞는 줄 목�
 * `build`가 `[p3 R] rows 34 vs lines 33` 같은 경고를 내면: 그 블록의 감지된 줄 수와 텍스트 줄 수가 다르다.
   `ek rows`로 보고 `skip=`(연필 자국 등 잘못 잡힌 줄 제외)나 블록 y범위를 조정, 또는 고정 위치 `{y=..,x=..}` 사용.
 
+## 구겨진 사진 / 영어 시험 (추가 기능)
+
+* `ek warp` 는 테두리 선을 따라가며(track) 휜 테두리까지 펴고, `ek dewarp <dir>` 는 단마다 글줄 물결을 펴서
+  `scan/w{n}.png` 를 덮어쓴다(원본은 `w{n}_raw.png`). 자동 테두리가 틀리면 `ek pts <dir> n out.png x,y …`로 모서리 확인 후 corners.json.
+* 손글씨 영역: `mask(n, x0,y0,x1,y1)` — 줄 감지·QA 비교에서 제외(빈칸에 쓴 답, ○×, 화살표 등).
+* 그림: `img(n, x0,y0,x1,y1, clean=[(..)])` — 스캔에서 잘라 넣음. clean 영역의 연필 자국은 주변 배경으로 메움(inpaint).
+* 빈칸/라벨: `blank(x0,x1,y)`, `label(x,y,text,size,cls,center)`, `rlabel(xr,y,…)`.
+* 채점 기준 표: `grid(x0,x1,[y행선…],cols=[x열선], head=True)` (머리줄 회색).
+* 블록 옵션: `font=times|gothic` (블록 글꼴, 자간 통일은 단+글꼴 단위), `sq=1` (곧은 따옴표 ' " 그대로),
+  `size=N`. 줄 옵션 `tab=x1/x2`(탭 칸 시작), `tw=w1/w2`(칸 최대 폭), `ls=`, `ws=`.
+* 인라인: `//기울임//`, `^^Times 글꼴^^`, `__밑줄__`, `**굵게**`, ` ¦ ` 탭 구분.
+* 영어 선지는 시험 전체에서 글꼴별 하나의 자간으로 통일(QENG), 선지 둘째 줄 들여쓰기는 블록 단위로 통일.
+* 원본 지문 자체가 따옴표 짝이 안 맞으면 c/p{n}.txt 첫 줄에 `% qa-ignore-quotes`.
+* 글꼴 판정: 영어 블록이 바탕보다 원본 폭이 좁으면 Times 계열 — 빌드 후 chars.json/meta.json 으로 비교.
+
 ## 시험 폴더 구조
 
 ```

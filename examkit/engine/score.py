@@ -12,7 +12,7 @@ for key, mt in meta.items():
     if mt['kind'] not in ('j', 'n', 'L') or key not in boxes: continue
     n = mt['n']
     if n not in O:
-        O[n] = (cv2.imread(R + f'w{n}.png', 0) < 115).astype(np.float32)
+        O[n] = __import__('rowdet').apply_masks((cv2.imread(R + f'w{n}.png', 0) < 115).astype(np.float32), n)
         m = cv2.resize(cv2.imread(W + f'/m{n}.png', 0), (1980, 2805))
         m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, 70 - 70 / K]]), (1980, 2800), borderValue=255)
         M[n] = (m < 140).astype(np.float32)

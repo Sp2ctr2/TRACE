@@ -45,25 +45,27 @@ case "$cmd" in
     [ -d "$KIT/vendor/hanb" ] || bash "$KIT/setup.sh"
     [ -f "$EXAM/config.json" ] || cp -r --update=none "$KIT/template/." "$EXAM/"
     ls "$EXAM"/src/* >/dev/null 2>&1 || { echo "사진을 $EXAM/src/ 에 쪽 순서대로 넣으세요 (01.jpg, 02.jpg …)"; exit 1; }
-    n_src=$(ls "$EXAM"/src/* | wc -l); n_scan=$(ls "$EXAM"/scan/w[0-9]*.png 2>/dev/null | wc -l || true)
+    n_src=$(ls "$EXAM"/src/* | wc -l); n_scan=$(ls "$EXAM"/scan/w[0-9]*.png 2>/dev/null | grep -v _raw | wc -l || true)
     [ "$n_scan" -ge "$n_src" ] || py warp.py
-    [ "$(ls "$EXAM"/scan/w[0-9]*.png 2>/dev/null | wc -l)" -ge "$n_src" ] || { echo "warp 실패 쪽 있음 → corners.json 지정"; exit 1; }
-    for f in "$EXAM"/scan/w[0-9]*.png; do n=$(basename "$f" .png); n=${n#w}; [ -f "$EXAM/p$n.py" ] && [ "$n" != 1 -o -f "$EXAM/c/p1.txt" ] || py layout.py "$n"; done
+    [ "$(ls "$EXAM"/scan/w[0-9]*.png 2>/dev/null | grep -v _raw | wc -l)" -ge "$n_src" ] || { echo "warp 실패 쪽 있음 → corners.json 지정"; exit 1; }
+    for f in $(ls "$EXAM"/scan/w[0-9]*.png | grep -v _raw); do n=$(basename "$f" .png); n=${n#w}; [ -f "$EXAM/p$n.py" ] && [ "$n" != 1 -o -f "$EXAM/c/p1.txt" ] || py layout.py "$n"; done
     left=$(placeholders)
     if [ -n "$left" ]; then echo "텍스트 입력 필요 («row …»/[?점] 남음):"; echo "$left"; py grid.py >/dev/null; echo "좌표 확인용: $EXAM/grid*_top.jpg"; exit 2; fi
     do_build "$@";;
   new)   mkdir -p "$EXAM"; cp -r --update=none "$KIT/template/." "$EXAM/"; mkdir -p "$EXAM/src"; echo "created $EXAM (put photos in src/)";;
   warp)  py warp.py "$@";;
+  dewarp) py dewarp.py "$@";;
   layout) py layout.py "$@";;
   grid)  py grid.py "$@";;
   rows)  py showrows.py "$@";;
   boxes) py lines.py "$@";;
   crop)  py crop.py "$@";;
+  pts)   py corners.py "$@";;
   quick) cd "$EXAM"; allpy; node "$ENG/render.js";;
   build) do_build "$@";;
   qa)    py qa.py;;
   check)
-    for n in ${1:-$(ls "$EXAM"/scan/w[0-9]*.png | sed 's/.*w\([0-9]*\).png/\1/' | sort -n)}; do
+    for n in ${1:-$(ls "$EXAM"/scan/w[0-9]*.png | grep -v _raw | sed 's/.*w\([0-9]*\).png/\1/' | sort -n)}; do
       py sheet.py "$n" L "$EXAM/sheet${n}L.png" >/dev/null; py sheet.py "$n" R "$EXAM/sheet${n}R.png" >/dev/null; done
     ls "$EXAM"/sheet*.png;;
   score) py score.py "${1:-25}";;

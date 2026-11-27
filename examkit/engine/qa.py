@@ -31,7 +31,9 @@ for f in cfiles:
     if '«row' in body: F(f'{name}: 텍스트 미입력 자리(«row …») {body.count("«row")}개')
     if '[?점]' in body: F(f'{name}: 배점 미입력 [?점] {body.count("[?점]")}개')
     dq = body.count('"') + body.count('“') + body.count('”')
-    sq = body.count("'") + body.count('‘') + body.count('’')
+    _A = lambda c: c.isascii() and c.isalpha()
+    sq = sum(1 for i, c in enumerate(body) if c in "'‘’" and not (_A(body[i - 1] if i else ' ') or _A(body[i + 1] if i + 1 < len(body) else ' ')))
+    if 'qa-ignore-quotes' in txt: dq = sq = 0
     if dq % 2: F(f'{name}: 큰따옴표 짝이 안 맞음 (총 {dq}개) — 여는/닫는 따옴표 누락 확인')
     if sq % 2: F(f'{name}: 작은따옴표 짝이 안 맞음 (총 {sq}개)')
 
@@ -39,7 +41,7 @@ log = open(E + '/all.log').read() if os.path.exists(E + '/all.log') else ''
 for m in re.finditer(r'\[p(\d+) (\S+)\] rows (\d+) vs lines (\d+)', log):
     F(f'{m.group(1)}쪽 블록 {m.group(2)}: 감지된 줄 {m.group(3)}개 ≠ 텍스트 줄 {m.group(4)}개')
 
-nscan = len(glob.glob(E + '/scan/w[0-9]*.png'))
+nscan = len([p for p in glob.glob(E + '/scan/w[0-9]*.png') if '_raw' not in p])
 npy = len(glob.glob(E + '/p[0-9]*.py'))
 has_ans = bool(cfg.get('answers'))
 if nscan and npy - (1 if has_ans else 0) != nscan:
@@ -132,7 +134,7 @@ try:
         if mt.get('kind') not in ('j', 'n', 'L') or k not in lines: continue
         n = mt['n']
         if n not in O:
-            O[n] = (cv2.imread(E + f'/scan/w{n}.png', 0) < 115).astype(np.float32)
+            O[n] = __import__('rowdet').apply_masks((cv2.imread(E + f'/scan/w{n}.png', 0) < 115).astype(np.float32), n)
             m = cv2.resize(cv2.imread(E + f'/m{n}.png', 0), (1980, 2805))
             m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, 70 - 70 / K]]), (1980, 2800), borderValue=255)
             M[n] = (m < 140).astype(np.float32)

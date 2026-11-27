@@ -20,7 +20,7 @@ def orig(n):
         b = b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))
         nc, lab, st, _ = cv2.connectedComponentsWithStats(b)
         small = st[:, 4] < 5; small[0] = False; b[small[lab]] = 0
-        _o[n] = b
+        _o[n] = __import__('rowdet').apply_masks(b, n)
     return _o[n]
 
 def mine(n):
@@ -173,11 +173,17 @@ for g, ps in pg.items():
 offs = [p['tl'] - byk[p['mt']['parent']]['tl'] for p in PASS if p['mt'].get('parent') in byk and not p['mt']['fx']]
 offs = [o for o in offs if 30 < o < 60]
 OFF = float(np.median(offs)) if offs else 41
+# hanging indents wider than "① " (e.g. "① 루피: …", "⑤ 홍민: …") keep their own offset,
+# made uniform inside the block (median of that block's wide offsets)
+blko = defaultdict(list)
+for p in PASS:
+    par = p['mt'].get('parent')
+    if par in byk and not p['mt']['fx']: blko[p['key'].rsplit('.', 1)[0]].append(p['tl'] - byk[par]['tl'])
 for p in PASS:
     par = p['mt'].get('parent')
     if par in byk and not p['mt']['fx']:
-        t = byk[par]['tl'] + OFF
-        p['tl'] = t
+        L = blko[p['key'].rsplit('.', 1)[0]]; md = float(np.median(L))
+        p['tl'] = byk[par]['tl'] + (md if (len(L) >= 2 and md >= 55) else OFF)
 print('OFF', OFF)
 for p in PASS:
     key, mt, me, bx, kind = p['key'], p['mt'], p['me'], p['bx'], p['kind']

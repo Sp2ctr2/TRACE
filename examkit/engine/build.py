@@ -1,5 +1,6 @@
 import re, json, os, sys, html as H
-from rowdet import rows
+from rowdet import rows, segments, MASKS
+import rowdet as _rd
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W = os.environ["EXAM"]
 B = KIT + "/vendor"
@@ -11,16 +12,17 @@ CORR = json.load(open(W + "/corr.json")) if os.path.exists(W + "/corr.json") els
 
 def inline(s):
     s = s.replace('......', '\u2026\u2026')
-    s = re.sub(r"'([^']*)'", lambda m: '\u2018' + m.group(1) + '\u2019', s)
     s = s.replace("'", '\u2019')
     s = H.escape(s, quote=False)
-    s = re.sub(r'^(\[\d+~\d+\]|\d+\.)', r'<span class="qn">\1</span>', s)
+    s = re.sub(r'^(\[\d+[-~]\d+\]|\d+\.)', r'<span class="qn">\1</span>', s)
     s = re.sub(r'^([①②③④⑤])\s', r'<span class="cno">\1</span>', s)
     s = re.sub(r'__(.+?)__', r'<u>\1</u>', s)
     s = re.sub(r'##(.+?)##', r'<span class="bx">\1</span>', s)
     s = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', s)
     s = re.sub(r'~~(.+?)~~', r'<span class="ul2">\1</span>', s)
-    s = s.replace('  ', '&nbsp; ')
+    s = re.sub(r'//(.+?)//', r'<i>\1</i>', s)
+    s = re.sub(r'\^\^(.+?)\^\^', r'<span class="ft-times">\1</span>', s)
+    s = s.replace('  ', '&nbsp; ').replace('\ue000', "'")
     return s
 
 META = {}
@@ -35,7 +37,7 @@ def _blocks():
     g = _dd(list); gj = _dd(list); allv = []
     for k, v in P.items():
         if v['sc'] >= 0.85 and k in Mt and Mt[k]['kind'] in ('n', 'j'):
-            bk = k.split(':')[0] + ':' + k.split(':')[1][0]
+            bk = k.split(':')[0] + ':' + k.split(':')[1][0] + ('|' + Mt[k]['font'] if Mt[k].get('font') else '')
             if Mt[k]['kind'] == 'n': g[bk].append((v['ls'], v['ws'])); allv.append((v['ls'], v['ws']))
             gj[bk].append(v['ls'])
     dflt = (float(_np.median([a for a, _ in allv])), float(_np.median([w for _, w in allv])))
@@ -46,6 +48,24 @@ def _blocks():
         if bk not in out and len(vs) >= 4: out[bk] = (float(_np.median(vs)), dflt[1])
     return out, dflt
 BLK, BLKD = _blocks()
+def _eng_choice():
+    """English-majority choice lines: one spacing per font, fitted to the scan (median over the exam)"""
+    import numpy as _np
+    from collections import defaultdict as _dd
+    try:
+        P = json.load(open(W + '/place.json')); Mt = json.load(open(W + '/meta.json')); Bx = json.load(open(W + '/boxes.json'))
+    except Exception: return {}
+    g = _dd(list)
+    for k, v in P.items():
+        mt = Mt.get(k, {})
+        if mt.get('role') != 'choice' or k not in Bx or v['sc'] < 0.9: continue
+        t = Bx[k]['text']
+        if sum(c.isascii() and c.isalpha() for c in t) / max(1, len(t)) > 0.5: g[mt.get('font') or ''].append((v['ls'], v['ws']))
+    return {f: (float(_np.median([a for a, _ in L])), max(3.0, float(_np.median([w for _, w in L])))) for f, L in g.items() if len(L) >= 4}
+QENG = _eng_choice()
+def _is_eng(html):
+    t = re.sub(r'<[^>]+>', '', html)
+    return sum(c.isascii() and c.isalpha() for c in t) / max(1, len(t)) > 0.5
 def _prcol():
     import numpy as _np
     from collections import defaultdict as _dd
@@ -74,10 +94,12 @@ def textline(x, yc, html, w=None, size=30, cls="", key="", meta=None):
         pl = PLACE.get(key) or {}
         kind = 'j' if 'j' in cls.split() else ('s' if 'shr' in cls.split() else 'n')
         bk = key.split(':')[0] + ':' + key.split(':')[1][0]
-        ls, ws = BLK.get(bk, BLKD)
+        _f = CURF[0]
+        ls, ws = BLK.get(bk + ('|' + _f if _f else ''), BLK.get(bk, BLKD))
         role = ROLE.get(key, 'text')
         ws = max(ws, 4.0)
         if role in ('stem', 'choice'): ls, ws = QLS, QWS
+        if role == 'choice' and _is_eng(html): ls, ws = QENG.get(_f or '', (ls, ws))
         if role == 'choice' and tg['tl'] is not None: tg = dict(tg, tl=tg['tl'] + CHDX)
         xl = tg['tl'] if tg['tl'] is not None else x
         _y = meta['y'] if meta else None
@@ -125,8 +147,11 @@ def rtext(xr, yc, html, size=30, cls="", key="", meta=None):
 RECTS = []
 DIVX = [984]
 BOXPAD = 12
-def rect(x0, y0, x1, y1, bw=2.5, cls="", top=True, track=True):
+def rect(x0, y0, x1, y1, bw=2.5, cls="", top=True, track=True, fill=None, bot=True):
     if track: RECTS.append((x0, y0, x1, y1))
+    if not bot:
+        return (f'<div class="rc" style="left:{x0}px;top:{Y(y0):.1f}px;width:{x1-x0}px;height:{(y1-y0)*K:.1f}px;border-width:{bw}px;border-bottom:none{";border-top:none" if not top else ""}"></div>')
+    if fill: return (f'<div class="rc {cls}" style="left:{x0}px;top:{Y(y0):.1f}px;width:{x1-x0}px;height:{(y1-y0)*K:.1f}px;border-width:{bw}px;background:{fill}"></div>')
     if not top:
         return (f'<div class="rc" style="left:{x0}px;top:{Y(y0):.1f}px;width:{x1-x0}px;height:{(y1-y0)*K:.1f}px;border-width:{bw}px;border-top:none"></div>')
     return f'<div class="rc {cls}" style="left:{x0}px;top:{Y(y0):.1f}px;width:{x1-x0}px;height:{(y1-y0)*K:.1f}px;border-width:{bw}px"></div>'
@@ -134,8 +159,56 @@ def rect(x0, y0, x1, y1, bw=2.5, cls="", top=True, track=True):
 def hline(x0, x1, y, bw=2.5):
     return f'<div class="hl" style="left:{x0}px;top:{Y(y):.1f}px;width:{x1-x0}px;border-top-width:{bw}px"></div>'
 
+def mask(n, x0, y0, x1, y1):
+    """exclude a scan region (handwriting, pictures) from text-row detection and matching"""
+    MASKS.setdefault(n, []).append((x0, y0, x1, y1)); return ""
+
+def img(n, x0, y0, x1, y1, clean=(), name=None, black=40, white=None, pad=6, dst=None):
+    """place a picture cropped from the scan region (scan coords).  clean=[(x0,y0,x1,y1),..] whitened first"""
+    import cv2, numpy as np
+    g = cv2.imread(W + f'/scan/w{n}.png', 0)
+    for (a, b_, c, d) in clean:          # remove pencil marks: inpaint strokes darker than the local background
+        reg = g[b_:d, a:c]; bg = float(np.percentile(reg, 75))
+        m = (reg < bg - 28).astype(np.uint8)
+        m = cv2.dilate(m, np.ones((5, 5), np.uint8))
+        full = np.zeros_like(g); full[b_:d, a:c] = m * 255
+        g = cv2.inpaint(g, full, 5, cv2.INPAINT_TELEA)
+    crop = g[y0:y1, x0:x1].astype(np.float32)
+    wp = white if white is not None else float(np.percentile(crop, 97))
+    crop = np.clip((crop - black) / max(1, wp - black) * 255, 0, 255).astype(np.uint8)
+    os.makedirs(W + '/img', exist_ok=True)
+    fn = name or f'p{n}_{x0}_{y0}.png'; cv2.imwrite(W + '/img/' + fn, crop)
+    mask(n, x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+    dx0, dy0, dx1, dy1 = dst or (x0, y0, x1, y1)
+    return (f'<img class="pic" src="file://{W}/img/{fn}" style="position:absolute;left:{dx0}px;top:{Y(dy0):.1f}px;'
+            f'width:{dx1-dx0}px;height:{(dy1-dy0)*K:.1f}px">')
+
+def blank(x0, x1, y, bw=1.6):
+    """answer blank: thin underline at scan y"""
+    return f'<div class="hl" style="left:{x0}px;top:{Y(y):.1f}px;width:{x1-x0}px;border-top-width:{bw}px"></div>'
+
+def label(x, y, text, size=30, cls="", center=False):
+    """fixed text at scan (x, y-centre); center=True centres on x"""
+    if center:
+        return f'<div class="ln {cls}" style="left:{x-800}px;width:1600px;text-align:center;top:{Y(y) - size*FS*0.56:.1f}px;font-size:{size*FS:.2f}px">{inline(text)}</div>'
+    return f'<div class="ln {cls}" style="left:{x}px;top:{Y(y) - size*FS*0.56:.1f}px;font-size:{size*FS:.2f}px">{inline(text)}</div>'
+
+def rlabel(xr, y, text, size=30, cls=""):
+    return f'<div class="ln ra {cls}" style="right:{1980-xr}px;top:{Y(y) - size*FS*0.56:.1f}px;font-size:{size*FS:.2f}px">{inline(text)}</div>'
+
 def vline(x, y0, y1, bw=2.5):
     return f'<div class="vl" style="left:{x}px;top:{Y(y0):.1f}px;height:{(y1-y0)*K:.1f}px;border-left-width:{bw}px"></div>'
+
+def grid(x0, x1, ys, cols=(), head=True, fill="#d6d6d6", bw=2.5):
+    """ruled table (e.g. 채점 기준): outer box x0..x1 / ys[0]..ys[-1], row lines at ys[1:-1],
+    column lines at cols; head=True shades the first row"""
+    s = ""
+    if head: s += (f'<div style="position:absolute;left:{x0}px;top:{Y(ys[0]):.1f}px;width:{x1-x0}px;'
+                   f'height:{(ys[1]-ys[0])*K:.1f}px;background:{fill}"></div>')
+    s += rect(x0, ys[0], x1, ys[-1], bw)
+    for y in ys[1:-1]: s += hline(x0, x1, y, bw)
+    for x in cols: s += vline(x, ys[0], ys[-1], bw)
+    return s
 
 def bogi(x0, y0, x1, y1, title="〈 보 기 〉", tx=None, gap=None, bw=2.5, size=30):
     """box whose top border passes through title row center y0"""
@@ -181,17 +254,31 @@ def parse(path):
             opts = dict(p.split("=") for p in parts[5:])
             cur = dict(name=parts[0], box=tuple(int(v) for v in parts[1:5]), opts=opts, lines=[]); blocks.append(cur); continue
         if not line.strip() or line.startswith("%"): continue
+        if cur["opts"].get("sq"):
+            cur["lines"].append(line.replace("'", "\ue000")); continue
         out = []
         for ch in line:
             if ch == '"':
                 out.append('\u201d' if QS[0] else '\u201c'); QS[0] = not QS[0]
             elif ch == "'":
-                out.append('\u2019' if QS[1] else '\u2018'); QS[1] = not QS[1]
+                prev = out[-1] if out else ' '
+                if (prev in ' \u00a0([{“<' or not out) and not QS[1]:
+                    out.append('\u2018'); QS[1] = True          # opening quote
+                elif QS[1] and (prev not in ' ') :
+                    # closing quote unless it is clearly a word-internal apostrophe in English (I'm)
+                    nxt = line[len(out)] if len(out) < len(line) else ' '
+                    if prev.isascii() and prev.isalpha() and nxt.isascii() and nxt.isalpha():
+                        out.append('\u2019')
+                    else:
+                        out.append('\u2019'); QS[1] = False
+                else:
+                    out.append('\u2019')                        # apostrophe (I'm, hurtin')
             else: out.append(ch)
         cur["lines"].append("".join(out))
     return blocks
 
 CR = [None]
+CURF = [None]
 CL_ = [None]
 def _cr(spec, y):
     if not spec: return None
@@ -207,9 +294,16 @@ def place_all(n, path):
     for bl in parse(path):
         o = bl["opts"]
         skip = tuple(int(v) for v in o["skip"].split("/")) if "skip" in o else ()
-        CR[0] = o.get("cr"); CL_[0] = o.get("cl")
-        out += place(n, bl["name"], bl["lines"], *bl["box"], skip=skip, size=int(o.get("size", 30)),
+        CR[0] = o.get("cr"); CL_[0] = o.get("cl"); CURF[0] = o.get("font")
+        blk = place(n, bl["name"], bl["lines"], *bl["box"], skip=skip, size=float(o.get("size", 30)),
                      thr=float(o.get("thr", 6)), minh=int(o.get("minh", 11)), verbose="v" in o)
+        if "font" in o:
+            blk = blk.replace('class="ln ', f'class="ln ft-{o["font"]} ')
+            pre = f"{n}:{bl['name']}"
+            for k_, m_ in META.items():
+                if k_.startswith(pre) and k_[len(pre):len(pre) + 1] in '.0123456789': m_['font'] = o['font']
+        out += blk
+    CURF[0] = None
     return out
 
 def flags_of(t):
@@ -219,7 +313,10 @@ def flags_of(t):
         for p in m.group(1).split(','):
             p = p.strip()
             if not p: continue
-            if '=' in p: k, v = p.split('='); fl[k] = float(v)
+            if '=' in p:
+                k, v = p.split('=', 1)
+                try: fl[k] = float(v)
+                except ValueError: fl[k] = v
             else:
                 for ch in p: fl[ch] = True
         t = m.group(2)
@@ -261,6 +358,25 @@ def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, v
                     choice=isch, parent=prev_choice if cont else None, cr=_cr(CR[0], r['y']), cl=_cr(CL_[0], r['y']), role=role)
         if isch: prev_choice = key
         elif not cont: prev_choice = None
+        if ' ¦ ' in t:
+            parts = t.split(' ¦ ')
+            if 'tab' in fl: starts = [xl] + [float(v) for v in str(fl['tab']).split('/')]
+            else:
+                sg = segments(n, r['y'], x0, x1)
+                if len(sg) >= len(parts):
+                    gaps = sorted(range(1, len(sg)), key=lambda j: -(sg[j][0] - sg[j - 1][1]))[:len(parts) - 1]
+                    starts = [sg[0][0]] + [sg[j][0] for j in sorted(gaps)]
+                else:
+                    starts = [xl + (x1 - xl) * j / len(parts) for j in range(len(parts))]
+                    print(f"[p{n} {colname}] tab line {i}: {len(sg)} segments < {len(parts)} parts; spread evenly")
+            for j, (pt, sx_) in enumerate(zip(parts, starts)):
+                mxw = (starts[j + 1] - 16 - sx_) if j + 1 < len(starts) else (x1 - sx_)
+                if 'tw' in fl:
+                    tws = str(fl['tw']).split('/')
+                    if j < len(tws) and tws[j]: mxw = float(tws[j])
+                sp_ = (f"letter-spacing:{fl['ls']}px;" if 'ls' in fl else "") + (f"word-spacing:{fl['ws']}px;" if 'ws' in fl else "")
+                out += textline(sx_, r['y'], inline(pt.strip()), None, size, "tb mx", key + f"t{j}").replace('style="', f'style="--mx:{mxw:.1f};{sp_}', 1)
+            size = size_; continue
         if 'sx' in fl and '»' not in t:
             trg = xr + 2
             h = f'<span class="sxf" data-tr="{trg:.1f}" style="display:inline-block;transform-origin:0 50%;letter-spacing:{fl.get("ls",1.5)}px;word-spacing:{fl.get("ws",2)}px">{inline(t)}</span>'
@@ -309,7 +425,7 @@ var tr=parseFloat(el.style.getPropertyValue('--tr'));var k=el.dataset.k;var fs=p
 var t=el.textContent;var s=(t.match(/[ \u00a0]/g)||[]).length;var n=t.length;
 function right(){return (el.getBoundingClientRect().right-pg.left)/Z;}
 var ws=parseFloat(el.style.wordSpacing)||0, ls=parseFloat(el.style.letterSpacing)||0;
-(function(){var lft=(el.getBoundingClientRect().left-pg.left)/Z;var need=(tr-right())/(n-1)+ls;if(need<-1.9&&el.dataset.r!='stem'){ls=0.4;el.style.letterSpacing=ls+'px';var w=right()-lft;var sc=(tr-lft)/w;el.style.transformOrigin='0 50%%';el.style.transform='scaleX('+sc+')';el.dataset.sx=sc;}})();
+(function(){var lft=(el.getBoundingClientRect().left-pg.left)/Z;var need=(tr-right())/(n-1)+ls;if(need<-1.9&&el.dataset.r!='stem'){ls=Math.min(ls,0.4);el.style.letterSpacing=ls+'px';if(s>0){ws=Math.min(ws,4);el.style.wordSpacing=ws+'px';}var w=right()-lft;var sc=(tr-lft)/w;el.style.transformOrigin='0 50%%';el.style.transform='scaleX('+sc+')';el.dataset.sx=sc;}})();
 if(el.dataset.sx){return;}
 if(el.dataset.r=='stem'&&k=='n'&&right()>tr+0.5){ls=0.3;ws=3;el.style.letterSpacing=ls+'px';el.style.wordSpacing=ws+'px';var lft=(el.getBoundingClientRect().left-pg.left)/Z;var f1=fs*(tr-lft)/(right()-lft);el.style.fontSize=Math.max(fs*0.82,f1)+'px';}
 for(var it=0;it<6;it++){var d=tr-right();
@@ -322,6 +438,6 @@ document.body.dataset.ready=1;});</script>"""
 def page_html(pages):
     head = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>{CFG.get("title", "exam")}</title>'
             f'<link rel="stylesheet" href="file://{B}/hanb/index.css">'
-            f'<link rel="stylesheet" href="file://{B}/fgt/700.css"><link rel="stylesheet" href="file://{B}/fgt/800.css">'
+            f'<link rel="stylesheet" href="file://{B}/fgt/400.css"><link rel="stylesheet" href="file://{B}/fgt/700.css"><link rel="stylesheet" href="file://{B}/fgt/800.css">'
             f'<style>{CSS}</style></head><body>')
     return head + "".join(f'<section class="page"><div class="pg">{p}</div></section>' for p in pages) + (FIT % 0.490563) + '</body></html>'

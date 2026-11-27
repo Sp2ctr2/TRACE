@@ -69,39 +69,67 @@ for n, path in enumerate(srcs, 1):
     if only and n not in only: continue
     col = cv2.imread(path); g = cv2.cvtColor(col, cv2.COLOR_BGR2GRAY); norm = normalise(g)
     b = (norm < 150).astype(np.uint8)
-    v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 50)))
-    h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (50, 1)))
+    v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 25)))
+    h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (25, 1)))
     C = manual.get(str(n)) or auto_corners(norm)
     if C is None:
         print(f'page {n}: frame not found -> add corners for "{n}" to corners.json'); continue
     C = [tuple(map(float, c)) for c in C]
 
-    def side(a, bb, mask, horiz):
-        pts = []
-        for t in np.linspace(0.08, 0.92, 60):
+    def track(a, bb, mask, horiz):
+        """follow the frame line from corner a to corner bb; returns callable f(t-coord)"""
+        n_ = int(abs((bb[0] - a[0]) if horiz else (bb[1] - a[1])) / 6)
+        ts = np.linspace(0, 1, n_)
+        pos = a[1] if horiz else a[0]
+        pts = []; win = 28
+        for t in ts:
             x = a[0] + (bb[0] - a[0]) * t; y = a[1] + (bb[1] - a[1]) * t
+            exp_ = (pos if pts else (y if horiz else x)) * 0.7 + ((y if horiz else x)) * 0.3
             if horiz:
-                xi = int(x); y0 = int(y - 45); ys = np.where(mask[max(0, y0):int(y + 45), xi])[0]
-                if len(ys): pts.append((xi, ys[np.argmin(abs(ys + max(0, y0) - y))] + max(0, y0)))
+                xi = int(x); lo = int(exp_ - win); hi = int(exp_ + win)
+                col = mask[max(0, lo):hi, max(0, xi - 3):xi + 4].max(1); idx = np.where(col)[0] + max(0, lo)
             else:
-                yi = int(y); x0 = int(x - 45); xs = np.where(mask[yi, max(0, x0):int(x + 45)])[0]
-                if len(xs): pts.append((xs[np.argmin(abs(xs + max(0, x0) - x))] + max(0, x0), yi))
-        return fit(pts, horiz) if len(pts) >= 10 else None
+                yi = int(y); lo = int(exp_ - win); hi = int(exp_ + win)
+                col = mask[max(0, yi - 3):yi + 4, max(0, lo):hi].max(0); idx = np.where(col)[0] + max(0, lo)
+            if len(idx):
+                # group into runs, take run centre nearest to expectation
+                runs = np.split(idx, np.where(np.diff(idx) > 2)[0] + 1)
+                cs = [r.mean() for r in runs]
+                c = min(cs, key=lambda v: abs(v - exp_))
+                if abs(c - exp_) <= win:
+                    pos = c; pts.append(((x if horiz else c), (c if horiz else y)))
+                    win = 14
+        if len(pts) < 20: return None
+        P_ = np.array(pts)
+        k = 0 if horiz else 1
+        o = np.argsort(P_[:, k]); P_ = P_[o]
+        v = P_[:, 1 - k].copy()
+        med = np.array([np.median(v[max(0, i - 6):i + 7]) for i in range(len(v))])
+        keep = np.abs(v - med) < 4; P_ = P_[keep]
+        u_, v_ = P_[:, k], P_[:, 1 - k]
+        sm = np.array([np.mean(v_[max(0, i - 3):i + 4]) for i in range(len(v_))])
+        def f(q, u_=u_, sm=sm):
+            q = np.atleast_1d(np.asarray(q, float)); r = np.interp(q, u_, sm)
+            lo, hi = q < u_[0], q > u_[-1]
+            if lo.any(): s0 = (sm[min(15, len(sm) - 1)] - sm[0]) / max(1e-6, u_[min(15, len(u_) - 1)] - u_[0]); r[lo] = sm[0] + s0 * (q[lo] - u_[0])
+            if hi.any(): s1 = (sm[-1] - sm[-16]) / max(1e-6, u_[-1] - u_[-16]); r[hi] = sm[-1] + s1 * (q[hi] - u_[-1])
+            return r
+        return f
 
-    T = side(C[0], C[1], h, 1); B = side(C[3], C[2], h, 1); L = side(C[0], C[3], v, 0); R = side(C[1], C[2], v, 0)
+    T = track(C[0], C[1], h, 1); B = track(C[3], C[2], h, 1); L = track(C[0], C[3], v, 0); R = track(C[1], C[2], v, 0)
     if any(q is None for q in (T, B, L, R)):
-        print(f'page {n}: edge fit failed -> check corners.json'); continue
+        print(f'page {n}: edge tracking failed -> check corners.json'); continue
 
     def inter(H_, V_, x, y):
-        for _ in range(30): x = np.polyval(V_, y); y = np.polyval(H_, x)
+        for _ in range(30): x = V_(y)[0]; y = H_(x)[0]
         return np.array([x, y])
     TL = inter(T, L, *C[0]); TR = inter(T, R, *C[1]); BR = inter(B, R, *C[2]); BL = inter(B, L, *C[3])
     xx, yy = np.meshgrid(np.arange(PW, dtype=float), np.arange(PH, dtype=float))
     u = ((xx - OX) / BW).ravel(); w = ((yy - OY) / BH).ravel()
-    tx = TL[0] + u * (TR[0] - TL[0]); Tp = np.stack([tx, np.polyval(T, tx)])
-    bx = BL[0] + u * (BR[0] - BL[0]); Bp = np.stack([bx, np.polyval(B, bx)])
-    ly = TL[1] + w * (BL[1] - TL[1]); Lp = np.stack([np.polyval(L, ly), ly])
-    ry = TR[1] + w * (BR[1] - TR[1]); Rp = np.stack([np.polyval(R, ry), ry])
+    tx = TL[0] + u * (TR[0] - TL[0]); Tp = np.stack([tx, T(tx)])
+    bx = BL[0] + u * (BR[0] - BL[0]); Bp = np.stack([bx, B(bx)])
+    ly = TL[1] + w * (BL[1] - TL[1]); Lp = np.stack([L(ly), ly])
+    ry = TR[1] + w * (BR[1] - TR[1]); Rp = np.stack([R(ry), ry])
     P = lambda q: np.array(q)[:, None]
     S = (1 - w) * Tp + w * Bp + (1 - u) * Lp + u * Rp - ((1 - u) * (1 - w) * P(TL) + u * (1 - w) * P(TR) + (1 - u) * w * P(BL) + u * w * P(BR))
     mx = S[0].reshape(PH, PW).astype(np.float32); my = S[1].reshape(PH, PW).astype(np.float32)

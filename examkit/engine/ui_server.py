@@ -19,7 +19,7 @@ ROOT = os.path.abspath(pos[0] if pos else os.environ.get('EXAMKIT_WORK', os.path
 os.makedirs(ROOT, exist_ok=True)
 PLACEHOLDER = ('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="560" viewBox="0 0 400 560"><rect width="400" height="560" fill="#eef0f4"/>'
                '<text x="200" y="290" font-size="22" text-anchor="middle" fill="#8a93a5" font-family="sans-serif">준비 중…</text></svg>').encode()
-STEPS = {'rewarp', 'warp', 'dewarp', 'layout', 'ocr', 'quick', 'build', 'qa', 'auto', 'check', 'fontfit', 'grid'}
+STEPS = {'rewarp', 'warp', 'dewarp', 'layout', 'ocr', 'tidy', 'quick', 'build', 'qa', 'auto', 'check', 'fontfit', 'grid'}
 JOBS = {}; JLOCK = threading.Lock()
 NAME_RE = re.compile(r'^[\w가-힣][\w가-힣 .()\-]{0,60}$')
 
@@ -186,6 +186,28 @@ def diff_image(d, n):
     out[a & b] = (150, 150, 150); out[a & ~a_n & ~b] = (150, 150, 150); out[b & ~b_n & ~a] = (150, 150, 150)
     out[a_n] = (40, 40, 220); out[b_n] = (215, 110, 30)
     return out
+
+
+def guides(d, n):
+    """shared edges of page n (alignment guides): left edges used by >= 2 lines, right edges of justified
+    lines, tab stops of side-by-side choices"""
+    try: TG = json.load(open(d + '/targets.json')); Mt = json.load(open(d + '/meta.json'))
+    except Exception: return dict(left=[], right=[], tabs=[])
+    def clusters(vals, minn=2):
+        out = []; cur = []
+        for v in sorted(vals) + [None]:
+            if v is not None and cur and v - cur[-1] <= 2.5: cur.append(v); continue
+            if len(cur) >= minn: out.append(round(cur[len(cur) // 2], 1))
+            cur = [v] if v is not None else []
+        return out
+    L = [t for k, t in TG.items() if k.split(':')[0] == str(n) and 'tl' in t]
+    left = clusters([t['tl'] for t in L]); right = clusters([t['tr'] for t in L if t.get('kind') == 'j'], 3)
+    tabs = []
+    txt = d + f'/c/p{n}.txt'
+    if os.path.exists(txt):
+        for m in re.finditer(r'\btab=([\d./]+)', open(txt, encoding='utf-8').read()):
+            tabs += [float(v) for v in m.group(1).split('/') if v]
+    return dict(left=left, right=right, tabs=clusters(tabs, 1))
 
 
 def run_job(name, step, extra):
@@ -429,6 +451,7 @@ class H(BaseHTTPRequestHandler):
             dl = {'Content-Disposition': "attachment; filename*=UTF-8''" + urllib.parse.quote(os.path.basename(p))} if q.get('dl') else {}
             return self.send(200, open(p, 'rb').read(), ct, dl)
         if k == 'geom': return self.send(200, geom_of(d))
+        if k == 'guides': return self.send(200, guides(d, int(q.get('n', 1))))
         if k == 'blocks':                              # every page's text blocks at once (review flags, QA to-do list)
             return self.send(200, {str(n): parse_blocks(f'{d}/c/p{n}.txt') for n in sorted(set(pages(d)) | set(exam_info(name)['pyfiles']))})
         if k == 'sources': return self.send(200, sources(d))
@@ -490,7 +513,8 @@ class H(BaseHTTPRequestHandler):
                                                                                for l in lines[1:] if l.strip()],
                                         lines=os.path.exists(d + '/qa_lines.png'),
                                         sheets=sorted(os.path.basename(p) for p in glob.glob(d + '/sheet*.png')),
-                                        fontfit=json.load(open(d + '/fontfit.json', encoding='utf-8')) if os.path.exists(d + '/fontfit.json') else None))
+                                        fontfit=json.load(open(d + '/fontfit.json', encoding='utf-8')) if os.path.exists(d + '/fontfit.json') else None,
+                                        tidy=json.load(open(d + '/tidy_report.json', encoding='utf-8')) if os.path.exists(d + '/tidy_report.json') else None))
         if k == 'outputs':
             return self.send(200, dict(pdf=[os.path.relpath(p, d) for p in sorted(glob.glob(d + '/out/*.pdf'))],
                                         jpg=[os.path.basename(p) for p in sorted(glob.glob(d + '/out/*.jpg'), key=lambda s: [int(x) if x.isdigit() else x for x in re.split(r'(\d+)', s)])]))

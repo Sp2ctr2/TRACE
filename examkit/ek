@@ -10,6 +10,7 @@
 #   ocr     <dir> [pages..]    fill «row» placeholders with OCR text (blocks marked ocr=1 until reviewed)
 #   ocreval <dir> [pages..]  OCR accuracy against a finished (built) exam: CER, exact lines, worst lines
 #   fontfit <dir> [fonts..]    rank fonts per text block against the scan (suggests font=)
+#   tidy    <dir> [--dry]      consistency rules: choices, points, numbering, quotes, repeated headers, box/tab/indent alignment
 #   grid    <dir>              overview sheets with coordinate grid (grid*.jpg)
 #   rows    <dir> n x0 x1 y0 y1   list detected text rows in a region
 #   boxes   <dir> n            list ruled lines (box/divider positions) on page n
@@ -21,6 +22,7 @@
 #   check   <dir> [n]          side-by-side mine/original sheets per column (sheet{n}_{col}.png)
 #   score   <dir>              worst-matching lines
 #   ui      [work_root] [--port N]  ★ web UI (exams, upload, steps, side-by-side editor, QA, PDF)
+#   uidemo  <work_root> <out> [exam..]  read-only static copy of the UI (for sharing a link)
 #   uitest  [chromium firefox webkit]  UI end-to-end test in real browsers (missing browsers are skipped)
 #   selftest                   synthetic end-to-end test on non-CNU formats (must print SELFTEST PASS)
 set -e
@@ -41,6 +43,7 @@ if [ "$cmd" = setup ]; then bash "$KIT/setup.sh"; exit; fi
 if [ "$cmd" = profiles ]; then for f in "$KIT"/profiles/*.json; do printf '%-16s %s\n' "$(basename "$f" .json)" "$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1])).get('desc',''))" "$f")"; done; exit; fi
 if [ "$cmd" = selftest ]; then exec "$PY" "$KIT/engine/selftest.py" "$@"; fi
 if [ "$cmd" = ui ]; then exec "$PY" "$KIT/engine/ui_server.py" "$@"; fi
+if [ "$cmd" = uidemo ]; then exec "$PY" "$KIT/engine/ui_demo.py" "$@"; fi
 if [ "$cmd" = uitest ]; then exec node "$KIT/engine/uitest.js" "$@"; fi
 export EXAM="$(apath "$1")"; shift || true
 export PYTHONPATH="$ENG$PSEP$EXAM"
@@ -74,7 +77,8 @@ case "$cmd" in
       [ "$("$PY" -c "import sys;sys.path.insert(0,sys.argv[1]);import geom;print(geom.ANCHOR)" "$ENG")" = scan ] || py dewarp.py
     fi
     for f in $(ls "$EXAM"/scan/w[0-9]*.png | grep -v _raw); do n=$(basename "$f" .png); n=${n#w}; [ -f "$EXAM/c/p$n.txt" ] || py layout.py "$n"; done
-    if grep -lq '«row' "$EXAM"/c/p*.txt 2>/dev/null && command -v tesseract >/dev/null; then py ocr.py; fi
+    if grep -lq '«row' "$EXAM"/c/p*.txt 2>/dev/null && { [ -f "$KIT/vendor/ppocr/inference.onnx" ] || command -v tesseract >/dev/null; }; then py ocr.py; fi
+    py tidy.py | tail -1 || true
     left=$(placeholders)
     if [ -n "$left" ]; then echo "검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):"; echo "$left"; py grid.py >/dev/null; echo "좌표 확인용: $EXAM/grid*_top.jpg  ·  미리보기: ek quick + ek check"; exit 2; fi
     do_build "$@";;
@@ -88,6 +92,7 @@ case "$cmd" in
   ocr)   py ocr.py "$@";;
   ocreval) py ocr_eval.py "$@";;
   fontfit) cd "$EXAM"; py fontfit.py "$@";;
+  tidy)  py tidy.py "$@";;
   grid)  py grid.py "$@";;
   rows)  py showrows.py "$@";;
   boxes) py lines.py "$@";;

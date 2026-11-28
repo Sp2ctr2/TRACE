@@ -51,6 +51,8 @@ try:
             for f in ('text', 'page'):
                 try: put(K(f'/{f}/{n}'), get(A(f'/{f}/{n}')), 'json')
                 except Exception: pass
+            try: put(K(f'/guides/{n}'), get(A(f'/guides?n={n}')), 'json')
+            except Exception: pass
 
         def im(kind, n, sizes):
             for tag, w in sizes:

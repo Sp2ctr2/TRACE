@@ -390,3 +390,11 @@ dialog.wide[open]{display:flex}
 .menu-pop .mi.danger{color:var(--bad)}
 .menu-pop a.mi[aria-disabled]{opacity:.4;pointer-events:none}
 .menu-pop .menu-h{max-width:280px;line-height:1.5}
+body.noside .shell{grid-template-columns:minmax(0,1fr)} body.noside .side{display:none}
+#sideBtn{margin-left:-6px}
+.bar .brand{width:196px}
+body.noside .bar .brand{width:auto}
+@media (max-width:1280px){.bar .brand{width:auto}}
+@media (max-width:900px){#sideBtn{display:none}}
+.stage svg line.gd{stroke:#d6409f;stroke-width:1;stroke-dasharray:6 6;vector-effect:non-scaling-stroke;opacity:.75}
+.stage svg line.gd.r{stroke:#0d74ce} .stage svg line.gd.t{stroke:#12a594;stroke-dasharray:2 5}

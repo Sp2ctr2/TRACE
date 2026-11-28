@@ -51,7 +51,7 @@ async function demoApi(path, opt) {
     }
     return m === 'GET' ? out : { count };
   }
-  if (m === 'GET') return demoGet(p);
+  if (m === 'GET') return demoGet(p.endsWith('/guides') ? p + '/' + q.get('n') : p);
   const body = opt.body ? JSON.parse(opt.body) : {};
   const mt = p.match(/^exams\/([^/]+)\/(text|page)\/(\d+)$/);
   if (m === 'PUT' && mt) {
@@ -92,6 +92,7 @@ const STEPS = [
   { step: 'dewarp', label: '물결 보정', done: (i) => i.dewarped },
   { step: 'layout', label: '레이아웃 찾기', done: (i) => i.pyfiles.length > 0 },
   { step: 'ocr', label: '글자 인식', done: (i) => i.pyfiles.length > 0 && !i.todo.rows },
+  { step: 'tidy', label: '정리·정렬', done: () => false },
   { step: 'quick', label: '미리보기', done: (i) => i.rendered.length > 0 },
   { step: 'build', label: 'PDF 만들기', done: (i) => !!i.pdf && i.qa.startsWith('QA PASS') },
 ];
@@ -458,6 +459,7 @@ async function renderEdit() {
   $$('#film button').forEach((b) => (b.onclick = () => gotoPage(+b.dataset.p)));
   $('#film button.on')?.scrollIntoView({ block: 'nearest' });
   $('#cleanCtl').hidden = !!DEMO;
+  S.guides = $('#showGuides').checked ? await api(ex(`/guides?n=${S.page}`)).catch(() => null) : null;
   await loadFile(); drawStage(true);
 }
 async function gotoPage(n, line) {
@@ -545,7 +547,10 @@ function drawStage(resetScroll) {
     for (const m of S.pyText.matchAll(/(?:rect|bogi)\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/g)) s += `<rect class="bx" x="${m[1]}" y="${m[2]}" width="${m[3] - m[1]}" height="${m[4] - m[2]}"></rect>`;
     return s;
   };
-  const svg = () => `<svg viewBox="0 0 ${PW} ${SH}" preserveAspectRatio="none">${show ? marks() + S.blocks.map((b, k) => {
+  const gd = () => (!$('#showGuides').checked || !S.guides ? '' : [...S.guides.left.map((x) => `<line class="gd" x1="${x}" x2="${x}" y1="0" y2="${SH}"></line>`),
+    ...S.guides.right.map((x) => `<line class="gd r" x1="${x}" x2="${x}" y1="0" y2="${SH}"></line>`),
+    ...S.guides.tabs.map((x) => `<line class="gd t" x1="${x}" x2="${x}" y1="0" y2="${SH}"></line>`)].join(''));
+  const svg = () => `<svg viewBox="0 0 ${PW} ${SH}" preserveAspectRatio="none">${gd()}${show ? marks() + S.blocks.map((b, k) => {
     const [x0, x1, y0, y1] = b.box;
     return `<rect class="${b.ocr ? 'ocr' : ''} ${S.sel === k ? 'sel' : ''}" data-k="${k}" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"></rect>
       <text class="${b.ocr ? 'ocr' : ''}" x="${x0 + 8}" y="${y0 + 30}">${esc(b.name)}</text>`;
@@ -635,6 +640,7 @@ $$('#fileSeg button').forEach((b) => (b.onclick = async () => {
 }));
 $('#opacity').oninput = () => { const t = $('#stage img.top'); if (t) t.style.opacity = $('#opacity').value / 100; };
 $('#showBlocks').onchange = () => drawStage();
+$('#showGuides').onchange = async () => { if ($('#showGuides').checked) S.guides = await api(ex(`/guides?n=${S.page}`)).catch(() => null); drawStage(); };
 $('#cleanScan').onchange = () => drawStage();
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (S.tab === 'edit' && S.cur) drawStage(); }, 120); });
 function setSaved() { const s = $('#saveState'); s.textContent = S.dirty ? '저장 안 됨' : '저장됨'; s.classList.toggle('dirty', S.dirty); }
@@ -709,9 +715,21 @@ async function renderQA() {
   $('#qaLinesTitle').hidden = !r.lines;
   $('#qaLines').innerHTML = r.lines ? `<img src="${esc(img('qa_lines', 1, 1400))}" alt="원본과 가장 다른 줄">` : '';
   $('#fontfit').innerHTML = r.fontfit ? fontfitTable(r.fontfit) : '';
+  renderTidy(r.tidy);
   $('#sheetTitle').hidden = !r.sheets.length;
   $('#sheets').innerHTML = r.sheets.map((f) => `<div class="pcard" style="--ar:auto"><div class="im" data-full="${esc(img('sheet:' + f, 1, 1800))}" style="aspect-ratio:auto"><img src="${esc(img('sheet:' + f, 1, 640))}" alt=""></div><div class="cap"><span class="f">${esc(f)}</span></div></div>`).join('');
   $$('#sheets .im').forEach((t) => (t.onclick = () => lightbox(t.dataset.full)));
+}
+function renderTidy(t) {
+  $('#tidyWrap').hidden = !t;
+  if (!t) return;
+  $('#tidySum').textContent = `규칙 ${t.rules.length}개 · 고침 ${t.fixes.length} · 확인 ${t.warnings.length}`;
+  const rows = [...t.warnings.map((w) => ({ ...w, lv: '확인' })), ...t.fixes.map((f) => ({ ...f, lv: '고침' }))].slice(0, 300);
+  $('#tidyList').innerHTML = rows.map((x) => `<tr><td class="lv ${x.lv === '확인' ? 'WARN' : ''}">${x.lv}</td><td class="k">${x.page ? x.page + '쪽' : '전체'}</td>
+      <td class="k">${esc(x.title)}</td><td>${x.lv === '확인' ? esc(x.note) : `<span class="mono">${esc(x.before.slice(0, 80))}</span> → <span class="mono">${esc(x.after.slice(0, 80))}</span>${x.note ? ` <span class="sub">${esc(x.note)}</span>` : ''}`}</td>
+      <td class="go">${x.page && x.line ? `<button class="link" data-tl="${x.page}|${x.line - 1}">열기</button>` : ''}</td></tr>`).join('')
+    || '<tr><td class="sub">고칠 곳이 없습니다</td></tr>';
+  $$('#tidyList [data-tl]').forEach((b) => (b.onclick = () => { const [n, l] = b.dataset.tl.split('|'); S.file = 'text'; segPick('#fileSeg', 'f', 'text'); gotoPage(+n, { line: +l }); }));
 }
 function fontfitTable(ff) {
   const fonts = Object.keys(ff.overall).sort((a, b) => ff.overall[b] - ff.overall[a]);
@@ -872,6 +890,13 @@ $('#newDlg').addEventListener('close', async () => {
   } catch (err) { fail(err); }
 });
 
+function setSide(open) {
+  document.body.classList.toggle('noside', !open); store.set('ek.side', open ? '1' : '0');
+  if (S.tab === 'edit' && S.cur) requestAnimationFrame(() => drawStage());
+}
+$('#sideBtn').onclick = () => setSide(document.body.classList.contains('noside'));
+setSide(store.get('ek.side') !== '0');
+
 /* ================================================================ keyboard */
 const typing = (e) => e.target.closest('input, textarea, select, .CodeMirror, [contenteditable]');
 document.addEventListener('keydown', (e) => {
@@ -882,6 +907,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeMenus();
   if (typing(e) || mod || e.altKey || document.querySelector('dialog[open]')) return;
   if (e.key === '?') { $('#keysDlg').showModal(); return; }
+  if (e.key === '[') { setSide(document.body.classList.contains('noside')); return; }
   if (S.tab !== 'edit') return;
   const pages = allPages(); const k = pages.indexOf(S.page);
   if ((e.key === 'ArrowRight' || e.key === 'PageDown') && k < pages.length - 1) { e.preventDefault(); gotoPage(pages[k + 1]); }

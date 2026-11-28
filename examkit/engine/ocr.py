@@ -227,6 +227,7 @@ def pp_lines(bands):
         if RESPACE and len(vis) >= 4 and sum('가' <= c <= '힣' for c in text) > 0.5 * len(text.replace(' ', '')):
             text = pp_respace([q for q in ch if q[1].strip() and vis[0][0] <= q[0] <= vis[-1][0]], b) or text
         text = strip_tails(text)
+        if PUNCT: text = tail_period(b, [q for q in ch if q[1].strip()], text)
         if circled_at_start(b) and not re.match(r'^([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
             text = '\ue200 ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
         res.append(text); CONF.append(conf * 100)
@@ -420,6 +421,20 @@ def punct_marks(band, ch):
         elif g[0][2] <= 0.35 * xh and g[0][3] >= 0.15 * xh and not near(g[0][0], 0.45 * xh):
             ch = ch + [(g[0][0], g[0][1], 0.9)]          # hugs the letter before it, word gap (or line end) after
     return sorted(ch, key=lambda q: q[0])
+
+
+def tail_period(band, vis, text):
+    """a sentence ending (…다 / …요 / …군) at the end of the line whose period is covered by a pencil mark
+    (O / X / ✓ drawn right over it): printed ink sits on the baseline right after the last letter"""
+    if not vis or not re.search(r'[다요군네지죠까]$', text): return text
+    h, w = band.shape
+    ink = band < 150
+    rows = ink.sum(1)
+    if rows.max() < 3: return text
+    on = np.where(rows >= 0.15 * rows.max())[0]; top, base = on[0], on[-1]; xh = base - top + 1
+    x = int(vis[-1][0] + 0.45 * xh)                     # just right of the last letter's centre + half width
+    seg = ink[max(0, base - int(0.3 * xh)):base + 2, x:x + int(0.45 * xh)]
+    return text + '.' if seg.size and seg.any() else text
 
 
 DECOR = re.compile(r'\s*[\[(]?\s*(뒷\s*면|다음\s*장|다음\s*쪽|뒤\s*쪽|앞\s*면)\s*(에\s*)?계속\s*[\])]?\s*$')

@@ -54,16 +54,16 @@ placeholders() { grep -l -e '«row' -e '«OCR' -e '\[?점\]' -e ' ocr=1' "$EXAM"
 do_build() {
   NAME="${1:-$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1])).get('title','exam'))" "$EXAM/config.json")}"
   cd "$EXAM"
-  allpy; node "$ENG/raw.js"; "$PY" "$ENG/opt2.py"
-  node "$ENG/render.js"; "$PY" "$ENG/measure.py" | tail -1
-  for i in 1 2 3; do allpy >/dev/null; node "$ENG/render.js"; "$PY" "$ENG/measure.py" | tail -1; done
-  allpy; mkdir -p "$EXAM/out"
-  node "$ENG/render.js" "" "$EXAM/out/$NAME.pdf"
+  # all.py → raw.js → opt2.py → 4 × (render.js → measure.py, all.py between) → all.py → render.js + PDF,
+  # in one node process that keeps one Chromium (engine/fit.js)
+  EK_PY="$PY" node "$ENG/fit.js" "$EXAM/out/$NAME.pdf"
   rm -f "$EXAM/out/$NAME"-*.jpg
-  "$PY" "$ENG/pdf2img.py" "$EXAM/out/$NAME.pdf" "$EXAM/out/$NAME" 100 jpg
+  "$PY" "$ENG/pdf2img.py" "$EXAM/out/$NAME.pdf" "$EXAM/out/$NAME" 100 jpg & local jpg=$!     # JPGs while QA runs
   echo "PDF: $EXAM/out/$NAME.pdf"
   echo "──────── QA ────────"
-  if py qa.py; then echo "QA PASS"; else echo "QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: $EXAM/qa_report.txt, 줄 비교: $EXAM/qa_lines.png)"; return 1; fi
+  local qa=0; py qa.py || qa=$?
+  wait $jpg || { echo "JPG 변환 실패: $EXAM/out/$NAME.pdf"; return 1; }
+  if [ $qa = 0 ]; then echo "QA PASS"; else echo "QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: $EXAM/qa_report.txt, 줄 비교: $EXAM/qa_lines.png)"; return 1; fi
 }
 
 case "$cmd" in
@@ -76,7 +76,8 @@ case "$cmd" in
       py warp.py || { echo "warp 실패 쪽 있음 → corners.json 지정 후 다시 auto"; exit 1; }
       [ "$("$PY" -c "import sys;sys.path.insert(0,sys.argv[1]);import geom;print(geom.ANCHOR)" "$ENG")" = scan ] || py dewarp.py
     fi
-    for f in $(ls "$EXAM"/scan/w[0-9]*.png | grep -v _raw); do n=$(basename "$f" .png); n=${n#w}; [ -f "$EXAM/c/p$n.txt" ] || py layout.py "$n"; done
+    lay=""; for f in $(ls "$EXAM"/scan/w[0-9]*.png | grep -v _raw); do n=$(basename "$f" .png); n=${n#w}; [ -f "$EXAM/c/p$n.txt" ] || lay="$lay $n"; done
+    [ -z "$lay" ] || py layout.py $lay                     # all new pages in one run (analysed in parallel)
     if grep -lq '«row' "$EXAM"/c/p*.txt 2>/dev/null && { [ -f "$KIT/vendor/ppocr/inference.onnx" ] || command -v tesseract >/dev/null; }; then py ocr.py; fi
     py tidy.py | tail -1 || true
     left=$(placeholders)
@@ -91,8 +92,8 @@ case "$cmd" in
   layout) py layout.py "$@";;
   ocr)   py ocr.py "$@";;
   ocreval) py ocr_eval.py "$@";;
-  fontfit) cd "$EXAM"; py fontfit.py "$@";;
   tidy)  py tidy.py "$@";;
+  fontfit) cd "$EXAM"; py fontfit.py "$@";;
   grid)  py grid.py "$@";;
   rows)  py showrows.py "$@";;
   boxes) py lines.py "$@";;

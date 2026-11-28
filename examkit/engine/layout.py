@@ -219,12 +219,20 @@ def emit(page, o, force=False):
         open(path, 'w').write('\n'.join(lines) + '\n'); print('wrote', path)
 
 
-if __name__ == '__main__':
-    args = [a for a in sys.argv[1:] if a != '--force']; force = '--force' in sys.argv
-    import glob
-    pages = [int(a) for a in args] or sorted(int(os.path.basename(p)[1:-4]) for p in glob.glob(E + '/scan/w[0-9]*.png') if '_raw' not in p)
-    for n in pages:
+def one(n, force=False):
+    """analyse page n and write its drafts -> the report text"""
+    import io, contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
         pg, o = analyse(n)
         print(f'page {n}: divx={pg["divx"]} top={pg["divider_top"]}',
               [(len(c['boxes']), len(c['blocks']), sum(len(b['rows']) for b in c['blocks'])) for c in pg['cols']])
         emit(pg, o, force)
+    return buf.getvalue()
+
+
+if __name__ == '__main__':
+    args = [a for a in sys.argv[1:] if a != '--force']; force = '--force' in sys.argv
+    import glob, par
+    pages = [int(a) for a in args] or sorted(int(os.path.basename(p)[1:-4]) for p in glob.glob(E + '/scan/w[0-9]*.png') if '_raw' not in p)
+    for txt in par.pmap(one, [(n, force) for n in pages], cap=4): print(txt, end='', flush=True)    # pages in parallel

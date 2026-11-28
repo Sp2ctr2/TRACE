@@ -331,11 +331,10 @@ def edge_band(m):
 
 
 # ---------------------------------------------------------------- main
-FAILED = []
-for n, path in enumerate(sources(), 1):
-    if only and n not in only: continue
+def page(n, path):
+    """straighten source image `path` into scan page n -> (report line, ok)"""
     col = cv2.imread(path)
-    if col is None: print(f'page {n}: cannot read {path}'); FAILED.append(n); continue
+    if col is None: return f'page {n}: cannot read {path}', False
     g = cv2.cvtColor(col, cv2.COLOR_BGR2GRAY)
     mode = ANCHOR; note = ''
     if mode == 'scan':
@@ -343,7 +342,7 @@ for n, path in enumerate(sources(), 1):
         for q in (f'/scan/w{n}_raw.png', f'/scan/wc{n}_raw.png'):
             if os.path.exists(E + q): os.remove(E + q)
         cv2.imwrite(E + f'/scan/w{n}.png', wg); cv2.imwrite(E + f'/scan/wc{n}.png', wc)
-        print(f'page {n}: flat scan, deskew {ang:+.1f}°'); continue
+        return f'page {n}: flat scan, deskew {ang:+.1f}°', True
     norm = normalise(g)
     C = manual.get(str(n)); res = None
     if mode == 'frame':
@@ -359,13 +358,13 @@ for n, path in enumerate(sources(), 1):
     if mode == 'paper':
         m = paper_mask(g)
         if m is None and not C:
-            print(f'page {n}: paper not found -> add corners for "{n}" to corners.json'); FAILED.append(n); continue
+            return f'page {n}: paper not found -> add corners for "{n}" to corners.json', False
         C0 = C or paper_corners(m)
         eb = edge_band(m) if m is not None else np.zeros_like(g)
         rect = (0, 0, PW, PH) if ANCHOR != 'frame' else (0, 0, PW, PH)
         res = coons([tuple(map(float, c)) for c in C0], eb, eb, rect, straight_ok=True)
     if res is None:
-        print(f'page {n}: edge tracking failed -> check corners.json'); FAILED.append(n); continue
+        return f'page {n}: edge tracking failed -> check corners.json', False
     mx, my, Q = res
     for q in (f'/scan/w{n}_raw.png', f'/scan/wc{n}_raw.png'):          # a new warp invalidates an old dewarp
         if os.path.exists(E + q): os.remove(E + q)
@@ -374,7 +373,16 @@ for n, path in enumerate(sources(), 1):
     vis = col.copy()
     for q in Q: cv2.circle(vis, (int(q[0]), int(q[1])), 25, (0, 0, 255), 6)
     cv2.imwrite(E + f'/scan/dbg{n}.jpg', cv2.resize(vis, None, fx=.25, fy=.25))
-    print(f'page {n}: {mode} ok', np.round(Q).astype(int).tolist(), '(manual)' if C else '(auto)', note)
+    return ' '.join(map(str, [f'page {n}: {mode} ok', np.round(Q).astype(int).tolist(), '(manual)' if C else '(auto)', note])), True
 
-if FAILED:
-    print('FAILED pages:', FAILED, '-> mark the 4 anchor corners:  ek pts <dir> <n> out.png  then corners.json'); sys.exit(3)
+
+if __name__ == '__main__':
+    import par
+    jobs = [(n, path) for n, path in enumerate(sources(), 1) if not only or n in only]
+    FAILED = []
+    # pages in parallel processes (a photo page needs ~1.2 GB while it is straightened: at most 3 at once)
+    for (n, _), (msg, ok) in zip(jobs, par.pmap(page, jobs, cap=3)):
+        print(msg, flush=True)
+        if not ok: FAILED.append(n)
+    if FAILED:
+        print('FAILED pages:', FAILED, '-> mark the 4 anchor corners:  ek pts <dir> <n> out.png  then corners.json'); sys.exit(3)

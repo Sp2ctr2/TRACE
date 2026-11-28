@@ -228,9 +228,11 @@ if __name__ == '__main__':
     names = [a for a in sys.argv[1:] if a in CASES] or list(CASES)
     root = os.environ.get('SELFTEST_DIR') or tempfile.mkdtemp(prefix='examkit_selftest_')
     res = {}
+    import par                  # cases side by side: each is a whole (multi-process) pipeline, ~2 CPUs per case
+    done = par.pmap(run_case, [(n, CASES[n], root, True) for n in names], cap=max(1, (os.cpu_count() or 1) // 2))
     for n in names:
         print(f'[{n}] {CASES[n]["profile"]} ({CASES[n]["mode"]}) …', flush=True)
-        res[n] = run_case(n, CASES[n], root, True)
+        res[n] = next(done)
         print('   ', res[n], flush=True)
     allok = all(r['ok'] for r in res.values())
     print('SELFTEST ' + ('PASS' if allok else 'FAIL') + f'  (work dir {root})')

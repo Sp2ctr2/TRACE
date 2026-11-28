@@ -139,21 +139,26 @@ if stems:
 try:
     import cv2
     _g = np.exp(-0.5 * (np.arange(-12, 13) / 3.0) ** 2); _g /= _g.sum()
+    import rowdet as _rdq, par as _par
     O, M, res = {}, {}, []
-    for k, mt in meta.items():
-        if mt.get('kind') not in ('j', 'n', 'L') or k not in lines or mt.get('pencil'): continue   # {pencil=1}: reviewed, handwriting over the scan line
+    def _norules(b):                                   # box borders / dividers are not text
+        b = b.astype(np.uint8)
+        v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 45)))
+        h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
+        return (b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))).astype(np.float32)
+    def _scanpage(n):                                  # O[n] (scan ink) and M[n] (rendered ink) of page n
+        o_ = _rdq.apply_masks(_norules(cv2.imread(E + f'/scan/w{n}.png', 0) < 115), n)
+        m = cv2.resize(cv2.imread(E + f'/m{n}.png', 0), (PW, PH))
+        m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, Y0 - Y0 / K]]), (PW, SH), borderValue=255)
+        m_ = _norules(m < 140)
+        for (a_, b_, c_, d_) in _rdq.MASKS.get(n, []): m_[int(b_):int(d_), int(a_):int(c_)] = 0
+        O[n], M[n] = o_, m_
+    _qk = [k for k, mt in meta.items() if not (mt.get('kind') not in ('j', 'n', 'L') or k not in lines or mt.get('pencil'))]
+    _par.prefetch(lambda n: n in O or _scanpage(n), sorted({meta[k]['n'] for k in _qk if 'n' in meta[k]}))    # pages in threads
+    for k in _qk:
+        mt = meta[k]   # {pencil=1} lines are skipped above: reviewed, handwriting over the scan line
         n = mt['n']
-        if n not in O:
-            def _norules(b):                                   # box borders / dividers are not text
-                b = b.astype(np.uint8)
-                v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 45)))
-                h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
-                return (b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))).astype(np.float32)
-            O[n] = __import__('rowdet').apply_masks(_norules(cv2.imread(E + f'/scan/w{n}.png', 0) < 115), n)
-            m = cv2.resize(cv2.imread(E + f'/m{n}.png', 0), (PW, PH))
-            m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, Y0 - Y0 / K]]), (PW, SH), borderValue=255)
-            M[n] = _norules(m < 140)
-            for (a_, b_, c_, d_) in __import__('rowdet').MASKS.get(n, []): M[n][int(b_):int(d_), int(a_):int(c_)] = 0
+        if n not in O: _scanpage(n)
         x0 = int(mt['l']) - 6; x1 = int(mt['r']) + 6; y = mt['y']
         a = np.convolve(O[n][int(y - 15):int(y + 15), x0:x1].sum(0), _g, 'same'); b = np.convolve(M[n][int(y - 15):int(y + 15), x0:x1].sum(0), _g, 'same')
         a -= a.mean(); b -= b.mean(); na = np.sqrt((a * a).sum()) + 1e-9; nb = np.sqrt((b * b).sum()) + 1e-9
@@ -169,10 +174,15 @@ try:
     if low: Wn(f'원본과 배치가 크게 다른 줄 {len(low)}개 (연필 자국 때문일 수 있음): ' + ', '.join(k for _, k in low[:20]))
     if res:
         rows_ = []
-        Mc = {}
+        Mc, WC = {}, {}
+        def _colour(n):                                # colour scan + colour render of page n (read once)
+            if n not in WC: WC[n] = cv2.imread(E + f'/scan/wc{n}.png')
+            if n not in Mc: Mc[n] = cv2.resize(cv2.imread(E + f'/m{n}.png'), (PW, PH))
+        _par.prefetch(_colour, [meta[k]['n'] for _, k in res[:16]])
         for s, k in res[:16]:
             mt = meta[k]; n = mt['n']; y = mt['y']
-            o = cv2.imread(E + f'/scan/wc{n}.png')[int(y - 20):int(y + 20), int(mt['x0']) - 10:int(mt['x1']) + 15]
+            if n not in WC: WC[n] = cv2.imread(E + f'/scan/wc{n}.png')
+            o = WC[n][int(y - 20):int(y + 20), int(mt['x0']) - 10:int(mt['x1']) + 15]
             if n not in Mc: Mc[n] = cv2.resize(cv2.imread(E + f'/m{n}.png'), (PW, PH))
             ys = Y0 + (y - Y0) * K
             mm = cv2.resize(Mc[n][int(ys - 22):int(ys + 22), int(mt['x0']) - 10:int(mt['x1']) + 15], (o.shape[1], o.shape[0]))

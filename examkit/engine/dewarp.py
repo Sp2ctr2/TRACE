@@ -87,7 +87,8 @@ def dividers(g):
     return out
 
 
-def run(n, cfg):
+def page(n, cfg):
+    """straighten the text rows of page n -> report line"""
     raw = E + f'/scan/w{n}_raw.png'; rawc = E + f'/scan/wc{n}_raw.png'
     if not os.path.exists(raw):
         os.rename(E + f'/scan/w{n}.png', raw); os.rename(E + f'/scan/wc{n}.png', rawc)
@@ -111,10 +112,15 @@ def run(n, cfg):
         mapy[:, a:c] += f * t[None, :]
     cv2.imwrite(E + f'/scan/w{n}.png', cv2.remap(g, mapx, mapy, cv2.INTER_CUBIC, borderValue=255))
     cv2.imwrite(E + f'/scan/wc{n}.png', cv2.remap(col, mapx, mapy, cv2.INTER_CUBIC, borderValue=(255, 255, 255)))
-    print(f'page {n}: dividers {dl}, tracked rows per column {info}')
+    return f'page {n}: dividers {dl}, tracked rows per column {info}'
+
+
+def run(n, cfg):
+    print(page(n, cfg))
 
 
 if __name__ == '__main__':
+    import par
     cfgs = json.load(open(E + '/dewarp.json')) if os.path.exists(E + '/dewarp.json') else {}
     pages = [int(a) for a in sys.argv[1:]] or sorted(int(os.path.basename(p)[1:-4]) for p in glob.glob(E + '/scan/w[0-9]*.png') if '_raw' not in p)
-    for n in pages: run(n, cfgs.get(str(n), {}))
+    for msg in par.pmap(page, [(n, cfgs.get(str(n), {})) for n in pages], cap=4): print(msg, flush=True)   # pages in parallel

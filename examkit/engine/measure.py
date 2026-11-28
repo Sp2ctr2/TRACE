@@ -5,8 +5,6 @@ from geom import K, Y0, PW, PH, SH
 R = os.environ['EXAM'] + '/scan/'
 W = os.environ['EXAM']
 meta = json.load(open(W + '/meta.json'))
-boxes = json.load(open(W + '/boxes.json'))
-corr = json.load(open(W + '/corr.json')) if os.path.exists(W + '/corr.json') else {}
 THR = int(os.environ.get('THR', 92))
 _o = {}; _m = {}
 
@@ -49,6 +47,12 @@ def segments(cols, gap):
         p = c
     segs.append((s, p)); return segs
 
+import rowdet as _rdm, par as _par
+_par.prefetch(orig, sorted({mt['n'] for mt in meta.values() if 'n' in mt}))      # scan side, pages in parallel threads
+_par.gate()                                     # started early by fit.js: wait here until the render is done
+boxes = json.load(open(W + '/boxes.json'))
+corr = json.load(open(W + '/corr.json')) if os.path.exists(W + '/corr.json') else {}
+_par.prefetch(mine, sorted({mt['n'] for k, mt in meta.items() if k in boxes and 'n' in mt}))   # rendered pages
 raw = {}
 PLACE_ = json.load(open(W + '/place.json')) if os.path.exists(W + '/place.json') else {}
 def snap_clusters(vals, tol=4, minc=3):

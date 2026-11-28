@@ -185,7 +185,7 @@ def gt_page(page):
     images = [list(im['bbox']) for im in page.get_image_info() if (im['bbox'][2] - im['bbox'][0]) * (im['bbox'][3] - im['bbox'][1]) > 400]
     info = dict(W=W, H=H, rotated=rotated, nchar=nchar, bad=bad, images=images)
     # columns: a gutter near the middle that (almost) no text segment crosses
-    cols, gut = 1, None
+    cols, gut, grun = 1, None, None
     if len(segs) >= 8:
         xs = np.arange(int(0.38 * W), int(0.62 * W))
         cross = np.array([sum(1 for s in segs if s['x0'] + 1 < x < s['x1'] - 1) for x in xs])
@@ -194,9 +194,11 @@ def gt_page(page):
         if m <= max(2, 0.06 * len(segs)) and min(left, right) >= 0.15 * len(segs):
             idx = np.where(cross == m)[0]
             runs = np.split(idx, np.where(np.diff(idx) > 1)[0] + 1)
-            r = max(runs, key=len)
-            cols, gut = 2, float(xs[r].mean())
-    info.update(cols=cols, gutter=gut)
+            # the text-free run nearest the page centre (a short line or a picture can leave a second,
+            # wider empty run beside the real gutter), longer first on a tie
+            r = min(runs, key=lambda q: (max(0, xs[q[0]] - W / 2, W / 2 - xs[q[-1]]), -len(q)))
+            cols, gut = 2, float(xs[r].mean()); grun = [float(xs[r][0]), float(xs[r][-1])]
+    info.update(cols=cols, gutter=gut, gutter_run=grun if cols == 2 else None)
     for s in segs:
         s['col'] = 0 if cols == 1 or (s['x0'] + s['x1']) / 2 < gut else 1
     # visual lines: segments of one column whose boxes overlap vertically by >= 50 %
@@ -265,8 +267,10 @@ def choose_profile(info, lines, mode):
         ov['columns'] = 1; ov['divx'] = []; notes.append('1-column page: profile_override columns=1')
     sx, sy = PW / W, PH / H
     if info['cols'] == 2:
-        g = info['gutter'] * sx
-        if abs(g - 990) > 40: ov['divx'] = int(round(g)); notes.append(f'column gutter at x={g:.0f} px (profile 990): divx override')
+        g = info['gutter'] * sx; run = [v * sx for v in (info.get('gutter_run') or [info['gutter']] * 2)]
+        # override only when the profile's divider would cut text (990 px outside the text-free gutter)
+        if not run[0] - 5 <= 990 <= run[1] + 5:
+            ov['divx'] = int(round(g)); notes.append(f'column gutter at x={g:.0f} px (profile 990 cuts text): divx override')
     # content area: the profile's, unless it is taller than the page or text lies outside it
     c = list(prof.get('content') or [0, 0, PW, PH])
     if lines:

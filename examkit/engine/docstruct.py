@@ -427,6 +427,8 @@ class Reader:
         if 'grade' not in m:
             mm = re.search(r'(?<!\d)\(?\s*(\d)\s*\)?\s*학년(?!도)', m.get('exam_title', '') + ' ' + m.get('title', ''))
             if mm: m['grade'] = mm.group(1)
+        for k in list(m):                     # the new-exam template's placeholders (OO중학교, 과목) are not printed
+            if isinstance(m[k], str) and (re.search(r'O{2}|○{2}', m[k]) or m[k].strip() == '과목'): m[k] = ''
         return m
 
     # ---------------------------------------------------------- one page -> elements in reading order
@@ -824,13 +826,13 @@ class Reader:
                                           choice_layout='auto', at=at(a))
                     S['st'] = 'choices'; S['chl'] = a['l']
                     if cells:
-                        for c in cells: q['choices'].append(self.choice(c))
+                        for c in cells: self.add_choice(q, self.choice(c))
                         if q['choice_layout'] == 'auto': q['choice_layout'] = {2: '2col', 3: '3col'}.get(len(cells), 'inline')
                     elif ctab:
                         cs = [c.strip() for c in t.split(' ¦ ')]
                         q['choices'].append(dict(n=_plain(cs[0]).strip(), cells=cs[1:])); q['choice_layout'] = 'table'
                     else:
-                        q['choices'].append(self.choice(t))
+                        self.add_choice(q, self.choice(t))
                     prev = a; continue
                 if q is not None and st == 'stem':
                     stem, pts, ptxt = _points(t)
@@ -884,6 +886,12 @@ class Reader:
             for x in [it] + it.get('parts', []):
                 if x.get('paras'): clean(x['paras'])
         return items
+
+    @staticmethod
+    def add_choice(q, c):
+        """an empty choice whose number is already there (a stray mark read as ①) is left out"""
+        if not _plain(c['text']).strip() and any(x['n'] == c['n'] for x in q['choices']): return
+        q['choices'].append(c)
 
     def choice(self, t):
         t = t.strip(); lead = _lead(t)

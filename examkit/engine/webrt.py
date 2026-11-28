@@ -324,7 +324,7 @@ async def do_build(d, log, args=(), job=None):
     await tick(job)
     rc, _ = inproc('qa.py', (), d, out=log)
     if rc == 0: log.write('QA PASS\n'); return 0
-    log.write(f'QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: {d}/qa_report.txt, 줄 비교: {d}/qa_lines.png)\n'); return 1
+    log.write(f'QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: {d}/qa_report.txt, 줄 비교: {d}/qa_lines.png)\n'); return 4   # PDF made, items to check
 
 
 async def ek_step(step, d, args, log, job=None):
@@ -452,8 +452,10 @@ async def auto(d, log, args, job):
     ls = out.rstrip('\n').split('\n'); log.write((ls[-1] if ls else '') + '\n')
     left = _placeholders(d)
     if left:
-        log.write('검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):\n' + '\n'.join(left) + '\n')
-        inproc('grid.py', (), d); return 2
+        if json.load(open(d + '/config.json', encoding='utf-8')).get('review_first'):    # stop for review before the first build
+            log.write('검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):\n' + '\n'.join(left) + '\n')
+            inproc('grid.py', (), d); return 2
+        log.write('확인 권장 (OCR 초안 그대로 조판):\n' + '\n'.join(left) + '\n')
     await tick(job)
     return await do_build(d, log, args, job)
 

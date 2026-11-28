@@ -159,6 +159,23 @@
             <div class="fmt-row"><select name="profile" id="cfgProfile"></select><span class="chip" id="profileAuto" hidden>자동 선택</span><button class="btn" type="button" id="profileRerun" hidden>다시 처리</button></div>
           </div>
         </div>
+        <div class="card" id="outCard">
+          <h3>출력</h3>
+          <div class="styles" id="cfgStyles" role="radiogroup" aria-label="출력 스타일"></div>
+          <div class="fgrid">
+            <label for="cfgPaper">용지</label>
+            <div class="fmt-row"><select id="cfgPaper" name="paper"><option value="">양식대로</option><option value="A4">A4</option><option value="B4">B4</option></select>
+              <select id="cfgCols" name="columns" aria-label="단"><option value="2">2단</option><option value="1">1단</option></select></div>
+            <label for="cfgExamTitle">시험명</label><input id="cfgExamTitle" name="m_exam_title" autocomplete="off" placeholder="2026학년도 2학기 기말고사">
+            <label for="cfgSubject">과목</label><input id="cfgSubject" name="m_subject" autocomplete="off" placeholder="영어">
+            <label for="cfgDate" data-st="school suneung academy">시행일</label><input id="cfgDate" name="m_date" autocomplete="off" placeholder="2026. 11. 27." data-st="school suneung academy">
+            <label for="cfgPeriod" data-st="suneung">교시</label><input id="cfgPeriod" name="m_period" autocomplete="off" inputmode="numeric" placeholder="1" data-st="suneung">
+            <label for="cfgBrand" data-st="academy">학원 이름</label><input id="cfgBrand" name="b_name" autocomplete="off" placeholder="OO학원" data-st="academy">
+            <label data-st="academy">로고 · 색</label>
+            <div class="fmt-row" data-st="academy"><span class="logo-prev" id="logoPrev"></span><button class="btn" type="button" id="logoBtn">로고</button><button class="btn" type="button" id="logoDel" hidden>삭제</button>
+              <input type="color" id="cfgColor" name="b_color" value="#2f5bd3" aria-label="강조 색"><input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden></div>
+          </div>
+        </div>
         <div class="card">
           <div class="card-h"><h3>정답 · 배점</h3><span class="grow"></span>
             <label class="inl">문항 <input id="qCount" type="number" min="0" max="80" step="1" inputmode="numeric"></label>
@@ -209,6 +226,8 @@
     <input id="newTitle" name="title" placeholder="예: 3학년 2학기 기말 영어" required autocomplete="off">
     <label for="newProfile">양식</label>
     <select name="profile" id="newProfile"></select>
+    <label for="newStyle">출력</label>
+    <select name="style" id="newStyle"></select>
     <details class="adv" id="newAdv"><summary>폴더 이름</summary><input id="newName" name="name" placeholder="2026-2학기-기말-영어" autocomplete="off" aria-label="폴더 이름"></details>
     <div class="row end"><button class="btn" value="cancel" formnovalidate>취소</button><button class="btn primary" value="ok">만들기</button></div>
   </form>

@@ -475,7 +475,11 @@ async function poll(id, since) {
   const quiet = S.chain && j.code === 0 && j.step !== 'auto';
   const n = noteGet(j.exam); const fix = (n.corners || []).length || n.frame;
   if (quiet) { /* next step of the chain follows */ }
-  else if (j.code === 0) toast(`${t} 완료`, j.step === 'build' || j.step === 'auto' ? { action: { label: '결과 보기', fn: () => goTab('out') } } : {});
+  else if (j.code === 0 || j.code === 4) {
+    const done = j.step === 'build' || j.step === 'auto';
+    toast(j.code === 4 ? `${t} 완료 · 확인 권장` : `${t} 완료`, done ? { action: { label: j.code === 4 ? '확인' : '결과 보기', fn: () => goTab(j.code === 4 ? 'qa' : 'out') } } : {});
+    if (j.step === 'auto' && j.exam === S.cur && !S.chain) goTab('out');          // one click: straight to the PDF
+  }
   else if (j.code === 2) toast(fix ? '확인 필요' : '검수 필요', fix ? { action: { label: '원본', fn: () => goTab('src') } } : { action: { label: '검수', fn: () => goTab('qa') } });
   else if (j.code === 3) toast('펴기 실패 쪽 있음', { bad: true, action: { label: '원본', fn: () => goTab('src') } });
   else if (j.code !== null) toast(`${t} 실패`, { bad: true, action: { label: '기록', fn: () => setLog(true) } });
@@ -488,7 +492,8 @@ function jobStage(j) {
   if (j.step !== 'auto' && j.step !== 'warp') return '';
   const log = S.jobLog; const pages = new Set(log.split('\n').map((l) => (l.match(WARP_LINE) || [])[1]).filter(Boolean));
   const done = [...log.matchAll(/^\((\w+)\.py [\d.]+s\)/gm)].map((m) => m[1]);
-  if (/^PDF:/m.test(log)) return 'QA';
+  if (/^PDF:/m.test(log)) return '검사';
+  if (/^(확인 권장|정리:)/m.test(log)) return '조판';
   const last = done[done.length - 1];
   if (!last) return pages.size ? `펴기 ${pages.size}/${Math.max(pages.size, S.sources.length)}` : '';
   return { warp: '물결 보정', dewarp: '레이아웃', layout: '글자 인식', ocr: '정리' }[last] || '';
@@ -505,9 +510,9 @@ async function keepAwake(on) {
 document.addEventListener('visibilitychange', () => { if (S.job && S.job.running) keepAwake(true); });
 function showJob(j) {
   if (window.EKLocal) keepAwake(!!j.running);
-  const st = j.running ? 'run' : j.code === 0 ? 'ok' : j.code === 2 ? 'review' : 'bad';
+  const st = j.running ? 'run' : j.code === 0 || j.code === 4 ? 'ok' : j.code === 2 ? 'review' : 'bad';
   $('#log').dataset.state = st;
-  const word = j.running ? '실행 중' : j.code === 0 ? '완료' : j.code === 2 ? '검수 필요' : `실패 (${j.code})`;
+  const word = j.running ? '실행 중' : j.code === 0 ? '완료' : j.code === 4 ? '완료 · 확인 권장' : j.code === 2 ? '검수 필요' : `실패 (${j.code})`;
   const sec = Math.round((j.end || Date.now() / 1000) - j.start);
   const mmss = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
   $('#logTitle').textContent = `${stepLabel(j.step)} ${word}`;
@@ -535,7 +540,7 @@ async function loadHistory() {
   const jobs = await api(`jobs?exam=${enc(S.cur)}`).catch(() => []);
   $('#logHist').innerHTML = jobs.map((j) => {
     const sec = Math.round((j.end || Date.now() / 1000) - j.start);
-    return `<li data-id="${j.id}" class="${S.job && S.job.id === j.id ? 'on' : ''}"><span>${esc(stepLabel(j.step))}</span><span class="c ${j.running ? '' : j.code === 0 ? '' : j.code === 2 ? 'warn-t' : 'bad-t'}">${j.running ? '실행 중' : j.code === 0 ? sec + '초' : j.code === 2 ? '검수' : '실패'}</span></li>`;
+    return `<li data-id="${j.id}" class="${S.job && S.job.id === j.id ? 'on' : ''}"><span>${esc(stepLabel(j.step))}</span><span class="c ${j.running ? '' : j.code === 0 ? '' : j.code === 2 || j.code === 4 ? 'warn-t' : 'bad-t'}">${j.running ? '실행 중' : j.code === 0 || j.code === 4 ? sec + '초' : j.code === 2 ? '검수' : '실패'}</span></li>`;
   }).join('') || '<li class="c">기록 없음</li>';
   $$('#logHist li[data-id]').forEach((li) => (li.onclick = async () => {
     const j = await api(`jobs/${li.dataset.id}?since=0`); $('#logBody').textContent = j.log;
@@ -1089,12 +1094,43 @@ function fontfitTable(ff) {
 }
 
 /* ================================================================ output */
+/* ================================================================ output styles */
+const STYLES = [
+  ['original', '원본 양식'], ['suneung', '수능형'], ['academy', '학원형'], ['school', '학교형'], ['clean', '깔끔형'],
+];
+function styleThumb(k) {          // a small page sketch of each style (no content)
+  const L = (x, y, w, o = .35) => `<rect x="${x}" y="${y}" width="${w}" height="1.6" rx=".8" fill="currentColor" opacity="${o}"/>`;
+  const col = (x, y0, n, w) => Array.from({ length: n }, (_, i) => L(x, y0 + i * 4.2, i % 5 === 4 ? w * .6 : w)).join('');
+  const body = {
+    original: `<rect x="5" y="5" width="50" height="70" fill="none" stroke="currentColor" stroke-width="1" opacity=".5"/><rect x="8" y="8" width="44" height="12" fill="none" stroke="currentColor" stroke-width=".8" opacity=".5"/>${L(18, 11, 24, .6)}${L(22, 15.5, 16, .45)}<path d="M30 23v49" stroke="currentColor" stroke-width=".6" opacity=".4"/>${col(8, 25, 11, 19)}${col(33, 25, 11, 19)}`,
+    suneung: `${L(17, 7, 26, .45)}<rect x="20" y="11" width="20" height="5" rx="1" fill="currentColor" opacity=".8"/><rect x="5" y="12" width="10" height="4" rx="2" fill="none" stroke="currentColor" stroke-width=".8" opacity=".7"/><rect x="47" y="11.5" width="8" height="5" fill="none" stroke="currentColor" stroke-width=".9" opacity=".8"/><path d="M5 19.5h50" stroke="currentColor" stroke-width="1.3" opacity=".8"/><path d="M30 21v52" stroke="currentColor" stroke-width=".6" opacity=".5"/><rect x="6" y="27" width="22" height="22" fill="none" stroke="currentColor" stroke-width=".6" opacity=".5"/>${col(8, 30, 4, 18)}${col(6, 53, 5, 21)}${col(32, 23, 11, 22)}<rect x="26" y="74" width="8" height="3.5" fill="none" stroke="currentColor" stroke-width=".6" opacity=".6"/>`,
+    academy: `<rect x="0" y="0" width="60" height="14" fill="var(--sty, #2f5bd3)"/><circle cx="8" cy="7" r="3.2" fill="#fff" opacity=".9"/><rect x="14" y="5" width="20" height="2" rx="1" fill="#fff" opacity=".9"/><rect x="14" y="9" width="12" height="1.6" rx=".8" fill="#fff" opacity=".6"/><rect x="40" y="17" width="15" height="4" rx="1" fill="none" stroke="currentColor" stroke-width=".6" opacity=".5"/>${[25, 47].map((y) => `<rect x="5" y="${y}" width="5" height="5" rx="1.2" fill="var(--sty, #2f5bd3)"/>${col(12, y + 1, 4, 16)}<rect x="32" y="${y}" width="5" height="5" rx="1.2" fill="var(--sty, #2f5bd3)"/>${col(39, y + 1, 4, 16)}`).join('')}<path d="M5 73h50" stroke="var(--sty, #2f5bd3)" stroke-width=".8"/>`,
+    school: `<rect x="4" y="4" width="52" height="72" fill="none" stroke="currentColor" stroke-width=".9" opacity=".6"/>${L(16, 7.5, 28, .7)}${L(22, 11.5, 16, .55)}<rect x="7" y="15" width="46" height="5" fill="none" stroke="currentColor" stroke-width=".6" opacity=".6"/><path d="M19 15v5M29 15v5M39 15v5" stroke="currentColor" stroke-width=".5" opacity=".6"/><path d="M30 22v52" stroke="currentColor" stroke-width=".6" opacity=".4"/>${col(7, 24, 12, 20)}${col(33, 24, 12, 20)}`,
+    clean: `${L(8, 9, 22, .8)}${L(8, 13.5, 12, .4)}<path d="M8 19h44" stroke="currentColor" stroke-width=".4" opacity=".35"/>${col(8, 24, 6, 44)}${col(8, 52, 5, 44)}`,
+  }[k];
+  return `<svg viewBox="0 0 60 80" aria-hidden="true"><rect width="60" height="80" rx="2" fill="var(--paper, #fff)"/>${body}</svg>`;
+}
+function styleCards(cur) {
+  return STYLES.map(([k, t]) => `<button type="button" class="sty ${k === cur ? 'on' : ''}" data-style="${k}" role="radio" aria-checked="${k === cur}">${styleThumb(k)}<span>${t}</span></button>`).join('');
+}
+async function setStyle(k) {                         // result tab: another style = build again (no new reading)
+  if (running()) return toast('작업 중');
+  try {
+    const c = await api(ex('/config')); if ((c.style || 'original') === k) return;
+    c.style = k; await api(ex('/config'), J('PUT', c)); S.outStyle = k; store.set('ek.style', k);
+    $$('#outStyles .chip-s').forEach((b) => { b.classList.toggle('on', b.dataset.style === k); b.setAttribute('aria-checked', String(b.dataset.style === k)); });
+    await runStep('build');
+  } catch (e) { fail(e); }
+}
+
 async function renderOut() {
   const r = await api(ex('/outputs'));
   const pdf = r.pdf[r.pdf.length - 1];
+  const cfg = await api(ex('/config')).catch(() => ({})); S.outStyle = cfg.style || 'original';
   $('#outBar').hidden = !pdf;
-  $('#outBar').innerHTML = pdf ? `<span class="outname">${esc(pdf.replace(/^out\//, ''))}</span><span class="sub">${r.jpg.length}쪽</span><span class="grow"></span>
+  $('#outBar').innerHTML = pdf ? `<div class="out-sty" id="outStyles" role="radiogroup" aria-label="출력 스타일">${STYLES.map(([k, t]) => `<button type="button" class="chip-s ${k === S.outStyle ? 'on' : ''}" data-style="${k}" role="radio" aria-checked="${k === S.outStyle}" ${DEMO ? 'disabled' : ''}>${t}</button>`).join('')}</div><span class="outname">${esc(pdf.replace(/^out\//, ''))}</span><span class="sub">${r.jpg.length}쪽</span><span class="grow"></span>
       ${DEMO ? '' : `<a class="btn" href="${esc(fileUrl(pdf))}" target="_blank" rel="noopener">열기</a><a class="btn" href="${esc(zipUrl())}">ZIP</a><a class="btn primary" href="${esc(fileUrl(pdf, 1))}">${IC.down}PDF 내려받기</a>`}` : '';
+  $$('#outStyles .chip-s').forEach((b) => (b.onclick = () => setStyle(b.dataset.style)));
   if (S.outSel >= r.jpg.length) S.outSel = 0;
   $('#jpgThumbs').hidden = !r.jpg.length;
   const show = () => {
@@ -1154,7 +1190,28 @@ async function renderCfg() {
   f.essay.value = (c.essay || []).map((e) => '## ' + e.title + '\n' + e.lines.join('\n')).join('\n');
   f.essay_points.value = c.essay_points ?? ''; f.answerpage.checked = !!S.info.answerpage;
   $('#cfgRaw').value = prettyJSON(c); renderKey();
+  const m = c.meta || {}, br = c.brand || {};
+  f.paper.value = c.paper || ''; f.columns.value = String(c.columns || 2);
+  f.m_exam_title.value = m.exam_title || ''; f.m_subject.value = m.subject || ''; f.m_date.value = m.date || ''; f.m_period.value = m.period || '';
+  f.b_name.value = br.name || ''; f.b_color.value = /^#[0-9a-f]{6}$/i.test(br.color || '') ? br.color : '#2f5bd3';
+  S.cfgStyle = c.style || 'original'; showStyleCard();
+  $('#logoPrev').innerHTML = br.logo ? `<img src="${esc(fileUrl(br.logo))}&t=${Date.now()}" alt="">` : ''; $('#logoDel').hidden = !br.logo;
 }
+function showStyleCard() {
+  $('#cfgStyles').innerHTML = styleCards(S.cfgStyle);
+  $('#cfgStyles').style.setProperty('--sty', $('#cfgColor').value);
+  $$('#cfgStyles .sty').forEach((b) => (b.onclick = () => { S.cfgStyle = b.dataset.style; showStyleCard(); }));
+  const reflow = S.cfgStyle !== 'original';
+  $$('#outCard [data-st]').forEach((el) => (el.hidden = !el.dataset.st.split(' ').includes(S.cfgStyle)));
+  $('#cfgPaper').closest('.fmt-row').hidden = $('label[for=cfgPaper]').hidden = !reflow;
+}
+$('#cfgColor').oninput = () => $('#cfgStyles').style.setProperty('--sty', $('#cfgColor').value);
+$('#logoBtn').onclick = () => $('#logoFile').click();
+$('#logoFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { await api(ex('/logo'), { method: 'POST', body: f }); toast('로고 저장됨'); await renderCfg(); } catch (err) { fail(err); }
+};
+$('#logoDel').onclick = async () => { try { await api(ex('/logo'), { method: 'DELETE' }); await renderCfg(); } catch (err) { fail(err); } };
 $('#cfgProfile').onchange = (e) => {
   const v = e.target.value; e.target.title = profileDesc(v);
   $('#profileAuto').hidden = !(S.cfg && S.cfg.profile_detected && S.cfg.profile_detected.profile === v);
@@ -1167,6 +1224,9 @@ async function saveCfg() {
   const pts = Array.from({ length: N }, (_, i) => S.key.p[i]); c.points = pts.every((v) => v === null || v === undefined || v === '') ? [] : pts.map((v) => +v || 0);
   c.essay = []; for (const ln of f.essay.value.split('\n')) { if (ln.startsWith('## ')) c.essay.push({ title: ln.slice(3).trim(), lines: [] }); else if (ln.trim() && c.essay.length) c.essay[c.essay.length - 1].lines.push(ln.replace(/\s+$/, '')); }
   c.essay_points = f.essay_points.value === '' ? 0 : +f.essay_points.value;
+  c.style = S.cfgStyle || c.style || 'original'; if (f.paper.value) c.paper = f.paper.value; else delete c.paper; c.columns = +f.columns.value || 2;
+  const m = { ...(c.meta || {}) }; for (const k of ['exam_title', 'subject', 'date', 'period']) { const v = f['m_' + k].value.trim(); if (v) m[k] = v; else delete m[k]; }
+  c.meta = m; c.brand = { ...(c.brand || {}), name: f.b_name.value.trim(), color: f.b_color.value };
   const changed = S.cfg && c.profile !== S.cfg.profile;
   if (f.answerpage.checked !== !!S.info.answerpage) await api(ex('/answerpage'), J('POST', { on: f.answerpage.checked }));
   await api(ex('/config'), J('PUT', c)); $('#cfgState').textContent = '저장됨 ' + new Date().toLocaleTimeString();
@@ -1249,6 +1309,8 @@ function openNew() {
   const d = $('#newDlg'); const f = $('#newForm'); f.reset(); f.name.dataset.auto = '1'; $('#newAdv').open = false;
   const last = store.get('ek.profile'); const def = last === 'auto' || S.profiles.some((p) => p.name === last) ? last : 'auto';
   $('#newProfile').innerHTML = fmtOptions(def, true); $('#newProfile').value = def; $('#newProfile').title = profileDesc(def);
+  const ls = store.get('ek.style'); $('#newStyle').innerHTML = STYLES.map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
+  $('#newStyle').value = STYLES.some((x) => x[0] === ls) ? ls : 'original';
   closeSide(); closeMenus(); d.showModal();
   if (PHONE.matches) $('#newTitle').blur();
 }
@@ -1277,6 +1339,8 @@ $('#newDlg').addEventListener('close', async () => {
       else e = await api('exams', J('POST', { name, title, profile: 'a4-2col' }));
     }
     store.set('ek.profile', profile);              // the next new exam starts with the same format
+    const style = f.style.value; store.set('ek.style', style);
+    if (style && style !== 'original') { const c = await api(`exams/${enc(e.name)}/config`); c.style = style; await api(`exams/${enc(e.name)}/config`, J('PUT', c)); }
     S.tab = 'src'; await loadExams(e.name); toast('시험 생성됨');
   } catch (err) { fail(err); }
 });

@@ -724,3 +724,29 @@ dialog.wide[open]{display:flex}
   .pcard .pm{display:grid}
   .exam-list .more{display:grid}
 }
+
+/* ---------- output styles (settings card, result switcher, new exam) */
+.styles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:2px 0 16px}
+.sty{display:flex;flex-direction:column;align-items:center;gap:7px;padding:8px 8px 9px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface);color:var(--text-2);font:inherit;font-size:12.5px;font-weight:550;cursor:pointer;transition:border-color .12s,box-shadow .12s,color .12s}
+.sty svg{width:100%;max-width:84px;aspect-ratio:3/4;display:block;color:var(--text);border-radius:3px;box-shadow:0 0 0 1px var(--line-2),0 1px 2px rgba(0,0,0,.05);--paper:#fff}
+.sty:hover{border-color:var(--line-3);color:var(--text)}
+.sty.on{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary);color:var(--text)}
+.sty:focus-visible{outline:none;box-shadow:var(--focus)}
+.out-sty{display:flex;gap:2px;padding:2px;border-radius:var(--r);background:var(--sunken);border:1px solid var(--line);flex:none;overflow-x:auto;scrollbar-width:none}
+.out-sty::-webkit-scrollbar{display:none}
+.chip-s{height:26px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--text-2);font:inherit;font-size:12.5px;font-weight:550;white-space:nowrap;cursor:pointer}
+.chip-s:hover{color:var(--text)}
+.chip-s.on{background:var(--surface);color:var(--text);box-shadow:0 0 0 1px var(--line-2),0 1px 2px rgba(0,0,0,.06)}
+.chip-s:disabled{cursor:default}
+.logo-prev{width:32px;height:32px;border-radius:6px;border:1px dashed var(--line-3);display:inline-flex;align-items:center;justify-content:center;overflow:hidden;flex:none;background:var(--sunken)}
+.logo-prev img{max-width:100%;max-height:100%;object-fit:contain}
+.logo-prev:has(img){border-style:solid;border-color:var(--line-2);background:#fff}
+#cfgColor{width:36px;height:32px;padding:2px;border-radius:6px;border:1px solid var(--line-2);background:var(--surface);flex:none;cursor:pointer}
+#tab-out .toolbar .out-sty{margin-right:6px}
+@media (max-width:767px){
+  .styles{grid-template-columns:repeat(5,minmax(76px,1fr));overflow-x:auto;scroll-snap-type:x mandatory;margin:2px -16px 14px;padding:0 16px 2px;scrollbar-width:none}
+  .styles::-webkit-scrollbar{display:none}
+  .sty{scroll-snap-align:start}
+  #tab-out .toolbar{flex-wrap:wrap;row-gap:8px}
+  #tab-out .toolbar .out-sty{order:-1;flex-basis:100%;margin-right:0}
+}

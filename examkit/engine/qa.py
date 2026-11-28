@@ -28,18 +28,18 @@ for f in cfiles:
     txt = open(f, encoding='utf-8').read()
     body = '\n'.join(l for l in txt.split('\n') if not l.startswith('%'))
     name = os.path.basename(f)
-    if '«row' in body: F(f'{name}: 텍스트 미입력 자리(«row …») {body.count("«row")}개')
-    if '[?점]' in body: F(f'{name}: 배점 미입력 [?점] {body.count("[?점]")}개')
-    if '«OCR' in body: F(f'{name}: OCR이 읽지 못한 줄 {body.count("«OCR")}개 — 직접 입력')
+    if '«row' in body: Wn(f'{name}: 텍스트 미입력 자리(«row …») {body.count("«row")}개')
+    if '[?점]' in body: Wn(f'{name}: 배점 미입력 [?점] {body.count("[?점]")}개')
+    if '«OCR' in body: Wn(f'{name}: OCR이 읽지 못한 줄 {body.count("«OCR")}개 — 직접 입력')
     for ln in txt.split('\n'):
         if ln.startswith('#') and re.search(r'(^|\s)ocr=1(\s|$)', ln):
-            F(f'{name}: 블록 {ln.split()[0]} 은 OCR 초안(ocr=1) — 원본과 대조 검수 후 ocr=1 삭제')
+            Wn(f'{name}: 블록 {ln.split()[0]} 은 OCR 초안(ocr=1) — 원본과 대조 검수 후 ocr=1 삭제')
     dq = body.count('"') + body.count('“') + body.count('”')
     _A = lambda c: c.isascii() and c.isalpha()
     sq = sum(1 for i, c in enumerate(body) if c in "'‘’" and not (_A(body[i - 1] if i else ' ') or _A(body[i + 1] if i + 1 < len(body) else ' ')))
     if 'qa-ignore-quotes' in txt: dq = sq = 0
-    if dq % 2: F(f'{name}: 큰따옴표 짝이 안 맞음 (총 {dq}개) — 여는/닫는 따옴표 누락 확인')
-    if sq % 2: F(f'{name}: 작은따옴표 짝이 안 맞음 (총 {sq}개)')
+    if dq % 2: Wn(f'{name}: 큰따옴표 짝이 안 맞음 (총 {dq}개) — 여는/닫는 따옴표 누락 확인')
+    if sq % 2: Wn(f'{name}: 작은따옴표 짝이 안 맞음 (총 {sq}개)')
 
 log = open(E + '/all.log').read() if os.path.exists(E + '/all.log') else ''
 for m in re.finditer(r'\[p(\d+) (\S+)\] rows (\d+) vs lines (\d+)', log):

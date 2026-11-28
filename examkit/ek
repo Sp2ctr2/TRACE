@@ -79,7 +79,7 @@ do_build() {
   echo "──────── QA ────────"
   local qa=0; py qa.py || qa=$?
   wait $jpg || { echo "JPG 변환 실패: $EXAM/out/$NAME.pdf"; return 1; }
-  if [ $qa = 0 ]; then echo "QA PASS"; else echo "QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: $EXAM/qa_report.txt, 줄 비교: $EXAM/qa_lines.png)"; return 1; fi
+  if [ $qa = 0 ]; then echo "QA PASS"; else echo "QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: $EXAM/qa_report.txt, 줄 비교: $EXAM/qa_lines.png)"; return 4; fi   # 4: PDF made, items to check
 }
 
 case "$cmd" in
@@ -98,7 +98,11 @@ case "$cmd" in
     if grep -lq '«row' "$EXAM"/c/p*.txt 2>/dev/null && { [ -f "$KIT/vendor/ppocr/inference.onnx" ] || command -v tesseract >/dev/null; }; then py ocr.py; fi
     py tidy.py | tail -1 || true
     left=$(placeholders)
-    if [ -n "$left" ]; then echo "검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):"; echo "$left"; py grid.py >/dev/null; echo "좌표 확인용: $EXAM/grid*_top.jpg  ·  미리보기: ek quick + ek check"; exit 2; fi
+    if [ -n "$left" ]; then
+      if grep -Eq '"review_first": *true' "$EXAM/config.json"; then   # stop for review before the first build
+        echo "검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):"; echo "$left"; py grid.py >/dev/null; echo "좌표 확인용: $EXAM/grid*_top.jpg  ·  미리보기: ek quick + ek check"; exit 2; fi
+      echo "확인 권장 (OCR 초안 그대로 조판):"; echo "$left"
+    fi
     do_build "$@";;
   new)   new_exam "${1:-a4-2col}";;
   detect) py detect.py "$@";;

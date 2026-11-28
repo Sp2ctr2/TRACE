@@ -81,6 +81,9 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
 `"paper": "A4"|"B4"`(기본: 프로필 용지), `"columns": 1|2`, `"font_size"`(pt), `"meta": {exam_title, subject, date, period, grade, type}`,
 `"brand": {name, logo: "brand/logo.png"(시험 폴더 기준), color}`(학원형). 정답이 있으면 같은 양식의 정답 쪽이 붙는다.
 원본 대조 QA는 원본 양식에서만 한다.
+줄 끝에서 끊긴 한글 낱말을 다시 이을 때(띄어쓰기 판단)는 그 시험의 글자 통계와 일반 한국어 띄어쓰기 표
+`engine/kospace.json`을 함께 쓴다. 이 표(음절·음절쌍 빈도와 모델 가중치)는 한국어 위키백과
+(ko.wikipedia.org, CC BY-SA 4.0)에서만 만들었다 — 시험지 내용은 들어 있지 않다.
 
 ## 1. 양식 프로필 (`profiles/*.json`, 자세히: `profiles/README.md`)
 

@@ -279,6 +279,7 @@ def _pp_line(b, ppocr):
     ch = [(x - 10, c, p) for x, c, p in ch]
     if rr: ch = place_rings(ch, rg, rr)
     elif CIRCLED: ch = circled_marks(b, ch)
+    ch = arrows(b, ch)
     if PUNCT: ch = punct_marks(b, ch)
     vis = [q for q in ch if q[1].strip()]
     if len(vis) >= 4:
@@ -337,6 +338,29 @@ def lm_fix(text, xs, alt):
             t[i] = best[0]; n += 1
             if n >= 2: break
     return ''.join(t)
+
+
+def arrows(b, ch):
+    """→ ← ↔ the recogniser read as nothing (small thin arrows between words, as in 'A → B'): a long thin
+    horizontal stroke at mid-height, alone in its columns, thicker at an end (the head), where no character
+    was read"""
+    ink = (b < 150).astype(np.uint8)
+    rows = ink.sum(1)
+    if rows.max() < 3: return ch
+    on = np.where(rows >= 0.15 * rows.max())[0]; top, base = int(on[0]), int(on[-1]); em = base - top + 1
+    if em < 10: return ch
+    joined = cv2.morphologyEx((b < 185).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))   # head + shaft
+    nc, lab, st, _ = cv2.connectedComponentsWithStats(joined, connectivity=8)
+    for i in range(1, nc):
+        x, y, w, h, a = st[i]
+        if not (w >= 0.6 * em and h <= 0.6 * em and w >= 2.5 * h and top + 0.25 * em <= y + h / 2 <= top + 0.8 * em): continue
+        if any(x - 2 <= q[0] <= x + w + 2 and q[1].strip() for q in ch): continue      # read as something already
+        col = ((lab[:, x:x + w] == i) & (ink[:, x:x + w] > 0)).sum(0); k = max(2, w // 5)
+        l, r, mid = col[:k].max(), col[-k:].max(), np.median(col[k:-k]) if w > 2 * k else 1
+        if mid > 3: continue                                                       # not a thin shaft
+        c = '↔' if l >= mid + 3 and r >= mid + 3 else '→' if r >= mid + 3 else '←' if l >= mid + 3 else None
+        if c: ch = sorted(ch + [(x + w / 2, c, 0.9)], key=lambda q: q[0])
+    return ch
 
 
 def printed(b):

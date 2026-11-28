@@ -33,6 +33,28 @@ def _run(x, k, a, op, fill, axis=-1):
     return op(suf[..., 0:n], pre[..., k - 1:k - 1 + n])
 
 
+_GK = {}
+
+
+def gauss8(img, sigma):
+    """cv2.GaussianBlur(img, (0, 0), sigma) of a grey uint8 image, exactly.  OpenCV blurs 8-bit images in
+    fixed point with an integer kernel (8 fractional bits, summing to 256 per direction); the same integer
+    sums in float32 by cv2.sepFilter2D (all below 2^24: exact in any order) are faster in the browser.
+    The kernel is read from OpenCV itself (the response to one bright pixel)."""
+    import cv2
+    if not WEB or img.dtype != np.uint8 or img.ndim != 2: return cv2.GaussianBlur(img, (0, 0), sigma)
+    k = _GK.get(sigma)
+    if k is None:
+        n = int(round(sigma * 6 + 1)) | 1                 # OpenCV's kernel size for 8-bit images
+        imp = np.zeros((1, 3 * n), np.uint8); imp[0, 3 * n // 2] = 255
+        r = cv2.GaussianBlur(imp, (0, 0), sigma)[0].astype(np.float32)
+        c = r[3 * n // 2 - n // 2:3 * n // 2 + n // 2 + 1]
+        k = _GK[sigma] = c if c.sum() == 256 and c.max() <= 128 and r.sum() == 256 else False
+    if k is False: return cv2.GaussianBlur(img, (0, 0), sigma)
+    v = cv2.sepFilter2D(img, cv2.CV_32F, k, k, borderType=cv2.BORDER_REFLECT_101)
+    return np.floor((v + 32768.0) * (1.0 / 65536)).astype(np.uint8)
+
+
 def open_line(b, k, axis):
     if not WEB:
         import cv2

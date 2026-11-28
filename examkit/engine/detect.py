@@ -55,7 +55,7 @@ def _read(path):
 def _normalise(g, f):
     """warp.normalise for an image at scale f of the original (the same background window on the page)"""
     k = max(3, int(round(25 * f)) | 1)
-    bg = cv2.GaussianBlur(cv2.dilate(g, np.ones((k, k), np.uint8)), (0, 0), 15 * f)
+    bg = __import__('morph').gauss8(cv2.dilate(g, np.ones((k, k), np.uint8)), 15 * f)    # == cv2.GaussianBlur
     return np.clip(g.astype(np.float32) / np.maximum(bg, 1) * 255, 0, 255).astype(np.uint8)
 
 

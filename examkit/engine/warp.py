@@ -40,8 +40,17 @@ def sources():
 
 
 def normalise(g):
-    bg = cv2.GaussianBlur(cv2.dilate(g, np.ones((25, 25), np.uint8)), (0, 0), 15)
+    bg = __import__('morph').gauss8(cv2.dilate(g, np.ones((25, 25), np.uint8)), 15)   # == cv2.GaussianBlur(.., (0, 0), 15)
+    if __import__('morph').WEB:        # the same per-pixel formula, looked up for every (grey, background) pair
+        return _NORM_LUT()[g, bg]
     return np.clip(g.astype(float) / np.maximum(bg, 1) * 255, 0, 255).astype(np.uint8)
+
+
+def _NORM_LUT(_c=[]):
+    if not _c:
+        v = np.arange(256, dtype=np.uint8)
+        _c.append(np.clip(v.astype(float)[:, None] / np.maximum(v, 1)[None, :] * 255, 0, 255).astype(np.uint8))
+    return _c[0]
 
 
 def ink_levels(w):

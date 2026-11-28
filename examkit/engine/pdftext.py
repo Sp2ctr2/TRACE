@@ -632,9 +632,10 @@ def mark_inline(P):
     sides = [(v.pos, v.a, v.b) for v in vs] + [(x, bx.y0, bx.y1) for bx in P.boxes for x in (bx.x0, bx.x1)]
     for g in hs:
         if g.used or not (20 < g.len < 0.6 * PW and P.head < g.pos < P.foot): continue
-        if any((abs(x - g.a) < 4 or abs(x - g.b) < 4) and a - 3 <= g.pos <= b + 3 for x, a, b in sides): continue
+        if any(abs(x - g.a) < 4 and a - 3 <= g.pos <= b + 3 for x, a, b in sides) and \
+           any(abs(x - g.b) < 4 and a - 3 <= g.pos <= b + 3 for x, a, b in sides): continue       # a table's rule
         # a blank inside a line of text ("because ________ ." / a label on it): underlined space in the text
-        row = [c for c in bych[np.searchsorted(oys, g.pos - 60):np.searchsorted(oys, g.pos + 2)]
+        row = [c for c in bych[np.searchsorted(oys, g.pos - 60):np.searchsorted(oys, g.pos + 20)]
                if -0.35 * c.size <= g.pos - c.oy <= 0.5 * c.size and not c.pseudo]
         inside = sorted((c for c in row if g.a - 2 <= c.xc <= g.b + 2), key=lambda c: c.x0)
         left = [c for c in row if c.x1 <= g.a + 4 and c.x1 > g.a - 3 * c.size]
@@ -1192,7 +1193,7 @@ class Writer:
                 if body is None:
                     body = ' ¦ '.join(texts); tabs = [f[0].x0 for f in frs[1:]]
             if tabs and ' ¦ ' in body:
-                fl.append('tab=' + '/'.join(_f(x) for x in tabs))
+                fl.append('tab=' + '/'.join(_f(x) for x in tabs)); fl += ['ls=0', 'ws=0']
                 parts = frs[:-1] if '»' in body else frs
                 fl.append('tw=' + '/'.join(_f((f[-1].x1 - f[0].x0) * 1.02 + 2) for f in parts))
             if r.explicit: fl += [f'y={_f(r.yc)}', f'x={_f(r.x0)}', f'r={_f(r.x1)}']

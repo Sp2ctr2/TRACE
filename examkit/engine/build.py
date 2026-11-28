@@ -57,7 +57,8 @@ def _inline(s):
 
 META = {}
 ROLE = {}
-QLS, QWS, CHDX = 0.6, 5.0, -4.0
+QLS, QWS = 0.6, 5.0
+CHDX = float(PROFILE.get('choice_dx', -4.0 if G.PROFILE_NAME == 'cnu-b4' else 0.0))   # optical nudge of ①..⑤ lines (CNU only)
 WSF2, WSF3 = (2.0, 3.0) if G.PROFILE_NAME == 'cnu-b4' else (0.0, 0.0)   # floors for fitted word spacing
 WSMIN = float(PROFILE.get('min_word_spacing', 4.0 if G.PROFILE_NAME == 'cnu-b4' else 0.0))   # px added to every space at least
 SCOPE = PROFILE.get('spacing', 'column' if G.PROFILE_NAME == 'cnu-b4' else 'block')

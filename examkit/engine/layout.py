@@ -425,12 +425,19 @@ def find_blanks(o, H, cols, boxes, ytop, exclude):
                 lab = (x0 + 3 + int(xs.min()), y - 30 + int(ys.min()), x0 + 3 + int(xs.max()) + 1, y - 30 + int(ys.max()) + 1)
                 if (lab[2] - lab[0]) > 0.6 * (x1 - x0): continue
             # a full stop right after the rule (on the rule's line)
-            dot = None
-            t = (o[y - 14:y + 3, x1 + 1:x1 + 22] < 130)
-            if t.any() and t.sum() < 60:
-                ys, xs = np.where(t)
-                if xs.max() - xs.min() < 10: dot = (x1 + 1 + int(xs.min()), y - 14 + int(ys.mean()))
-            out.append(dict(x0=int(x0), x1=int(x1), y=int(y), label=lab, dot=dot))
+            # what follows the rule on its line: a full stop, or a short word / label ending the line
+            dot = tail = None
+            xe = min(c + 20, x1 + 260)
+            band = o[y - 30:y + 2, x1 - 6:xe] < 130
+            sg = segs_1d(band.any(0), 18, 0)
+            if sg and sg[0][0] <= 36:
+                s0, s1 = sg[0]
+                ys = np.where(band[:, s0:s1 + 1].any(1))[0]
+                if s1 - s0 < 10 and ys[0] >= 14:
+                    dot = (x1 - 6 + int(s0), y - 30 + int(ys.mean()))
+                elif s1 - s0 < 170 and (len(sg) == 1 or sg[1][0] - s1 > 40) and x1 - 6 + s1 > xe - 300:
+                    tail = (x1 - 6 + int(s0), y - 30 + int(ys[0]), x1 - 6 + int(s1) + 1, y - 30 + int(ys[-1]) + 1)
+            out.append(dict(x0=int(x0), x1=int(x1), y=int(y), label=lab, dot=dot, tail=tail))
     return out
 
 
@@ -595,7 +602,7 @@ def analyse(n):
     bl = find_blanks(o, [T for Hc in colH for T in Hc], cols, rects + [dict(x0=t[0], x1=t[2], y0=t[1], y1=t[3]) for t in tb_boxes], ytop, figs + tb_boxes)
     page['blanks'] = bl
     for B in bl:
-        x1m = (B['dot'][0] + 8) if B['dot'] else B['x1'] + 3
+        x1m = (B['dot'][0] + 8) if B['dot'] else (B['tail'][2] + 4) if B.get('tail') else B['x1'] + 3
         y0m = min(B['y'] - 33, B['label'][1] - 3) if B['label'] else B['y'] - 33
         masks.append((B['x0'] - 3, y0m, x1m, B['y'] + 6))
     # handwriting strokes taller than a printed line (circles, arrows, ticks across lines): masked in thin
@@ -739,7 +746,7 @@ def emit(page, o, force=False):
             L += [ln for ln in _T.code(o, [t]) if 'label(' not in ln]       # the cell text stays in the blocks
         except Exception as e: print('tables:', e)
     # blanks: the rule, its label, a full stop after it
-    labs = [B['label'] for B in page['blanks'] if B['label']]
+    labs = [q for B in page['blanks'] for q in (B['label'], B.get('tail')) if q]
     txt = read_lines(o, labs) if labs else []
     li = 0
     for B in page['blanks']:
@@ -748,6 +755,9 @@ def emit(page, o, force=False):
             lb = B['label']; t = re.sub(r'\s+', '', txt[li]) if li < len(txt) else ''; li += 1
             if t: s += f" + label({(lb[0] + lb[2]) // 2}, {(lb[1] + lb[3]) // 2}, {t!r}, 30, center=True)"
         if B['dot']: s += f" + label({B['dot'][0]}, {B['dot'][1] - 4}, '.', 30)"
+        if B.get('tail'):
+            tl = B['tail']; t = txt[li].strip() if li < len(txt) else ''; li += 1
+            if t: s += f" + label({tl[0]}, {(tl[1] + tl[3]) // 2}, {t!r}, 30)"
         L.append(s)
     fig_m = {(f[0] - 6, f[1] - 6, f[2] + 6, f[3] + 6) for f in page['figs']}
     other = [m for m in page['masks'] if tuple(m) not in fig_m]

@@ -605,7 +605,7 @@ def mark_inline(P):
         cand = [c for c in bych[lo:hi] if -0.08 * c.size <= g.pos - c.oy <= 0.45 * c.size and c.x1 > g.a and c.x0 < g.b]
         if not cand: continue
         under = [c for c in cand if g.a - 2 <= c.xc <= g.b + 2]
-        cov = sum(min(c.x1, g.b) - max(c.x0, g.a) for c in under)
+        cov = (min(max(c.x1 for c in under), g.b) - max(min(c.x0 for c in under), g.a)) if under else 0   # span under the rule
         e = em(under) if under else 30
         grid = sum(1 for v in vs if (abs(v.pos - g.a) < 4 or abs(v.pos - g.b) < 4) and v.a - 3 <= g.pos <= v.b + 3)
         if under and cov >= 0.45 * g.len and g.len <= cov + 1.5 * e and not grid:
@@ -640,6 +640,7 @@ def mark_inline(P):
             ref = (inside or left or right)[0]; e = ref.size
             xs = [g.a] + [v for c in inside for v in (c.x0, c.x1)] + [g.b]
             for a, b in zip(xs[::2], xs[1::2]):
+                if a > g.a + 1 and b < g.b - 1 and b - a < 1.2 * e: continue       # a word space under the rule
                 k = int(round((b - a) / e))
                 for j in range(k):
                     x0 = a + (b - a) * j / k
@@ -705,8 +706,8 @@ META_RE = [
     ('copyright', re.compile(r'저작권|무단\s*전재|전재와\s*복제')),
     ('date', re.compile(r'\d{4}\s*년\s*\(?\s*\d+\s*\)?\s*월\s*\(?\s*\d+\s*\)?\s*일')),
     ('school', re.compile(r'\S+(초등|중|고등)?학교$')),
-    ('subject', re.compile(r'(국어|영어|수학|사회|과학|한국사|탐구|역사|도덕|기술|가정|정보|물리|화학|생명|지구|English|Math)\S*\s*(영역|과목)?|과목\s*\(?.+\)?|\([^)]*(화법|작문|언어|매체|확률|미적분|기하)[^)]*\)')),
     ('exam_title', re.compile(r'학년도|시험|평가|고사|모의')),
+    ('subject', re.compile(r'(?<![가-힣])(국어|영어|수학|사회|과학|한국사|탐구|역사|도덕|기술|가정|정보|물리|화학|생명|지구|English|Math)(?!능력)\S*\s*(영역|과목)?|과목\s*\(?.+\)?|\([^)]*(화법|작문|언어|매체|확률|미적분|기하)[^)]*\)')),
     ('term', re.compile(r'\d\s*학기|중간고사|기말고사|\d\s*차\s*(정기|지필)')),
 ]
 
@@ -729,7 +730,7 @@ def furniture_meta(texts):
             if k == 'exam_title':
                 tm = META_RE[-1][1].search(t)
                 if tm and 'term' not in meta: meta['term'] = tm.group(0)
-                gm = re.search(r'\(?\s*(\d)\s*\)?\s*학년', t)
+                gm = re.search(r'(?<!\d)\(?\s*([1-6])\s*\)?\s*학년(?!도)', t)
                 if gm: meta.setdefault('grade', gm.group(1))
             break
     return meta
@@ -1333,8 +1334,8 @@ def run(d, pdfs, only=(), auto=False, scan_only=False):
     except Exception: md = {}
     if not meta.get('exam_title') and Ps and Ps[0].chars:   # no header: the first page's largest line near the top
         P0 = Ps[0]; med = em(P0.chars)
-        top = [r for r in group_rows(P0.chars) if r[0].oy < 0.25 * PH and em(r) > 1.25 * med]
-        if top: meta['exam_title'] = frag_text(max(top, key=em), False).strip()
+        top = [f for r in group_rows(P0.chars) if r[0].oy < 0.25 * PH for f in split_frags(r, gap_em=1.0) if em(f) > 1.25 * med]
+        if top: meta['exam_title'] = frag_text(max(top, key=lambda f: (em(f), len(f))), False).strip()
     title = ' '.join(v for v in (meta.get('exam_title'), meta.get('subject')) if v) or (md.get('title') or '').strip() \
         or os.path.splitext(os.path.basename(pdfs[0]))[0]
     if md.get('title') and len(md['title'].strip()) > len(title) and not meta.get('subject'): title = md['title'].strip()

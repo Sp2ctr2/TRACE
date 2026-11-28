@@ -326,6 +326,44 @@ def circled_start(o, r):
     return False
 
 
+def block_tabs(o, B):
+    """per row of a block: the x of the later choice cells (choices side by side).  A cell whose number is
+    struck through (pencil) still starts where the same cell starts in the block's other rows"""
+    out = [[] for _ in B['rows']]
+    if B['box'] is not None: return out
+    segs, found = [], []
+    for r, t in zip(B['rows'], B['tags']):
+        a, b = int(r['top']), int(r['bot']) + 1
+        cols = (o[a:b, int(r['l']):int(r['r']) + 1] < 140).any(0)
+        ss = [int(r['l']) + int(s0) for s0, _ in segs_1d(cols, 40, 0)[1:]]
+        segs.append(ss); found.append([x for x in ss if circled_start(o, dict(r, l=x))])
+    rows_with = [k for k, f in enumerate(found) if f]
+    good = [k for k in rows_with if len(found[k]) >= 2 or B['tags'][k].get('circ')]
+    if not good and len(rows_with) < 2: return out
+    known = sorted(x for k in rows_with for x in found[k])
+    for k, ss in enumerate(segs):
+        if B['tags'][k].get('kind') == 'pt': continue
+        tb = [x for x in ss if any(abs(x - y) <= 25 for y in known)]
+        if len(found[k]) >= 2:                          # evenly spaced cells: a struck-through number in between
+            st_ = float(np.median(np.diff(found[k])))
+            x0_ = int(B['rows'][k]['l'])
+            tb = sorted(set(tb) | {x for x in ss if st_ > 60 and abs((x - x0_) / st_ - round((x - x0_) / st_)) * st_ <= 25})
+        if tb: out[k] = tb
+    return out
+
+
+def choice_tabs(o, r):
+    """a row of several choices side by side ('① culture shock   ② generation gap') -> the x where each
+    choice after the first starts (a circled numeral after a wide blank), else []"""
+    a, b = int(r['top']), int(r['bot']) + 1
+    cols = (o[a:b, int(r['l']):int(r['r']) + 1] < 140).any(0)
+    out = []
+    for s0, _ in segs_1d(cols, 40, 0)[1:]:
+        x = int(r['l']) + int(s0)
+        if circled_start(o, dict(r, l=x)): out.append(x)
+    return out
+
+
 def bracket_start(o, r):
     """the row begins with '[': a tall thin glyph, a vertical stroke on its left, bars at top and bottom"""
     g = first_glyph(o, r)
@@ -581,7 +619,7 @@ def blocks_of(n, o, rs, bx, figs, x0, x1, ci, ncols, hdr):
         prev = rs[i - 1] if i else None; pt = tag[i - 1] if i else None
         gap = (r['top'] - prev['bot']) if prev else 0
         new = cur is None or t['box'] != cur['box']
-        if not new and t['box'] is None:
+        if not new and t['box'] is None and gap > 1:                   # touching rows: one block (no blank row to cut at)
             if gap > max(28, 2.2 * med_gap): new = True                    # a blank band: next question / part
             elif t['brk'] or (pt and pt['brk']): new = True                # instruction line: own block
             elif t['circ'] and not cur.get('choice'): new = True           # first choice of a group
@@ -704,6 +742,7 @@ def emit(page, o, force=False):
             if B.get('sq'): opts += ' sq=1'
             if B.get('split'): opts += ' split=1'
             T.append(f"#{name} {B['x0']} {B['x1']} {B['y0']} {B['y1']}{opts}")
+            btabs = block_tabs(o, B)
             figR = [r for r, t in zip(B['rows'], B['tags']) if t.get('fig') and r['r'] > t['fig'][0] - 70]
             Rfig = int(np.median([r['r'] for r in figR])) if figR else None
             for i, (r, t) in enumerate(zip(B['rows'], B['tags'])):
@@ -713,6 +752,9 @@ def emit(page, o, force=False):
                 if t.get('fig') and Rfig and r['r'] > t['fig'][0] - 70 and kind == 'n': kind = 'jr'
                 if kind == 'n': fl.append('n')
                 if kind == 'jr': fl.append(f'r={Rfig}')
+                tabs = btabs[i]
+                if tabs:                                         # '① a  ② b': one cell per choice (tidy puts the ' ¦ ')
+                    fl = ['n', 'tab=' + '/'.join(str(x) for x in tabs)]
                 if B.get('instr') and len(B['rows']) == 1:
                     if 'n' not in fl: fl.insert(0, 'n')
                     fl += ['own=1']

@@ -104,7 +104,8 @@ for k, v in lines.items():
         PEND.append((k, f"{v['page']}쪽 {k}: 자간 매우 좁음(ls={v['ls']:.1f}, 원본 {fit.get('ls', float('nan')):.1f}) — “{t[:22]}…”"))
     m = re.search(r'scaleX\(([\d.]+)\)', v['tf'])
     if m and float(m.group(1)) < 0.86: PEND.append((k, f"{v['page']}쪽 {k}: 장평 {float(m.group(1)):.2f}"))
-    if v['fs'] and v['fs'] < 26.5 and not meta.get(k, {}).get('fsz'): Wn(f"{v['page']}쪽 {k}: 글자 크기 축소 {v['fs']:.1f}px")
+    if v['fs'] and v['fs'] < 26.5 and not meta.get(k, {}).get('fsz') and cfg.get('source') != 'pdftext':   # pdftext: the PDF's own size
+        Wn(f"{v['page']}쪽 {k}: 글자 크기 축소 {v['fs']:.1f}px")
     if v['ls'] > 4.5: Wn(f"{v['page']}쪽 {k}: 자간 과도(ls={v['ls']:.1f})")
 
 # ---------- answers / points vs questions

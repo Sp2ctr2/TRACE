@@ -433,6 +433,14 @@ async def auto(d, log, args, job):
     if not os.path.exists(d + '/config.json'): ek_new(d, 'auto')
     if not [p for p in glob.glob(d + '/src/*') if os.path.isfile(p)]:
         log.write(f'사진/스캔/PDF를 {d}/src/ 에 쪽 순서대로 넣으세요 (01.jpg, 02.jpg … 또는 exam.pdf)\n'); return 1
+    if glob.glob(d + '/src/*.pdf') or glob.glob(d + '/src/*.PDF'):
+        cfg = json.load(open(d + '/config.json', encoding='utf-8'))
+        if not os.path.exists(d + '/scan/w1.png') or cfg.get('source') == 'pdftext':
+            # a PDF with a real text layer: text, boxes and pictures straight from the PDF (no straightening, no OCR)
+            await _need_pdf_tools(d)
+            t0 = time.time(); rc, _ = inproc('pdftext.py', ['--auto'], d, out=log)
+            if rc not in (0, 10): return 1
+            if rc == 0: log.write(f'(pdftext.py {time.time() - t0:.1f}s)\n'); await tick(job)
     total = len(U.sources(d)) if U else 0
     have = _scan_pages(d)
     missing = [k for k in range(1, total + 1) if k not in have] if have else []

@@ -96,6 +96,10 @@ case "$cmd" in
     mkdir -p "$EXAM"; EXAM="$(apath "$EXAM")"; export EXAM PYTHONPATH="$ENG$PSEP$EXAM"
     [ -f "$EXAM/config.json" ] || { new_exam auto >/dev/null; echo "config.json 생성됨 (양식은 사진에서 자동 선택 — 직접 고르려면: ek profiles)"; }
     ls "$EXAM"/src/* >/dev/null 2>&1 || { echo "사진/스캔/PDF를 $EXAM/src/ 에 쪽 순서대로 넣으세요 (01.jpg, 02.jpg … 또는 exam.pdf)"; exit 1; }
+    # a PDF with a real text layer: text, boxes and pictures straight from the PDF (no straightening, no OCR)
+    if [ ! -f "$EXAM/scan/w1.png" ] || grep -q '"source": *"pdftext"' "$EXAM/config.json"; then
+      rc=0; py pdftext.py --auto || rc=$?; [ $rc = 0 ] || [ $rc = 10 ] || exit 1
+    fi
     if ! ls "$EXAM"/scan/w1.png >/dev/null 2>&1; then
       if grep -Eq '"profile_auto": *true' "$EXAM/config.json"; then py detect.py --auto || true; fi   # format from the photos
       py warp.py || { echo "warp 실패 쪽 있음 → corners.json 지정 후 다시 auto"; exit 1; }

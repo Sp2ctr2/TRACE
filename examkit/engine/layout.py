@@ -40,7 +40,7 @@ def load(n):
 
 
 # ------------------------------------------------------------------ ruled lines
-def hsegs(h, x0=0, x1=None, maxgap=330):
+def hsegs(h, x0=0, x1=None, maxgap=380):
     """horizontal rules (clipped to x0..x1), collinear pieces joined across gaps < maxgap -> [dict(y, x0, x1, gaps)]"""
     x1 = h.shape[1] if x1 is None else x1
     hh = np.zeros_like(h); hh[:, max(0, x0):x1] = h[:, max(0, x0):x1]
@@ -190,7 +190,7 @@ def col_rects(H, V, x0, x1, ytop, ybot, o=None):
                  y1=int(be[1]['y'] if be else (FRAME[3] if bot_open else yb)), top=not top_open, bot=not bot_open,
                  bogi=False, tx=None, gap=None)
         if te:
-            g = [gp for gp in te[1]['gaps'] if 80 < gp[1] - gp[0] < 330 and xa + 20 < gp[0] and gp[1] < xc - 20 and title_in(gp, te[1]['y'])]
+            g = [gp for gp in te[1]['gaps'] if 80 < gp[1] - gp[0] < 380 and xa + 20 < gp[0] and gp[1] < xc - 20 and title_in(gp, te[1]['y'])]
             if g: B.update(bogi=True, tx=int(sum(g[0]) / 2), gap=int(g[0][1] - g[0][0] + 10))
         if B['y1'] - B['y0'] < 60: continue
         used.add(id(L)); used.add(id(R)); out.append(B)
@@ -202,16 +202,26 @@ def col_rects(H, V, x0, x1, ytop, ybot, o=None):
             if abs(S['x'] - x) <= 15:
                 cov[max(0, int(S['y0'] - ya)):max(0, int(S['y1'] - ya))] = True
         return float(cov.mean())
-    Hc = [T for T in H if T['x1'] - T['x0'] >= 0.45 * W and ytop + 12 < T['y'] < FRAME[3] - 12]
+    Hb = [T for T in H if T['x1'] - T['x0'] >= 0.35 * W and ytop + 12 < T['y'] < FRAME[3] - 12]
+    Hc = [T for T in Hb if T['x1'] - T['x0'] >= 0.45 * W]
     for T in Hc:
-        tg = [gp for gp in T['gaps'] if 80 < gp[1] - gp[0] < 330 and T['x0'] + 20 < gp[0] and gp[1] < T['x1'] - 20
+        tg = [gp for gp in T['gaps'] if 80 < gp[1] - gp[0] < 380 and T['x0'] + 20 < gp[0] and gp[1] < T['x1'] - 20
               and title_in(gp, T['y'])]
-        for Bt in Hc:                                   # the next wide rule below only: a box holds no other
+        short = None
+        for Bt in Hb + [None]:                          # the next wide rule below only: a box holds no other
+            if Bt is None or Bt['y'] - T['y'] > 1600 or (Bt['y'] - T['y'] > 12 and (Bt['x1'] - Bt['x0'] < 0.45 * W and not tg)):
+                if Bt is not None and Bt['y'] - T['y'] <= 1600: continue
+                if tg and short is not None:            # 〈보기〉 whose bottom rule is faint: the partial rule
+                    out.append(dict(x0=int(T['x0']), x1=int(T['x1']), y0=int(T['y']), y1=int(short['y']), top=True, bot=True,
+                                    bogi=True, tx=int(sum(tg[0]) / 2), gap=int(tg[0][1] - tg[0][0] + 10)))
+                break
             if Bt['y'] - T['y'] <= 12: continue
-            if Bt['y'] - T['y'] < 55 or Bt['y'] - T['y'] > 1600: break
+            if Bt['y'] - T['y'] < 55: break
             ov = min(T['x1'], Bt['x1']) - max(T['x0'], Bt['x0'])
             if ov < 0.7 * (T['x1'] - T['x0']):
-                if ov > 0.6 * (Bt['x1'] - Bt['x0']): continue          # a shorter rule inside (an answer blank)
+                if ov > 0.6 * (Bt['x1'] - Bt['x0']):           # a shorter rule inside (an answer blank)
+                    if short is None and tg: short = Bt
+                    continue
                 break
             xa, xc = (T['x0'], T['x1']) if tg else (min(T['x0'], Bt['x0']), max(T['x1'], Bt['x1']))
             if not tg and (abs(T['x0'] - Bt['x0']) > 60 or abs(T['x1'] - Bt['x1']) > 60): break
@@ -225,7 +235,27 @@ def col_rects(H, V, x0, x1, ytop, ybot, o=None):
     for b_ in sorted(out, key=lambda q: -(q['x1'] - q['x0']) * (q['y1'] - q['y0'])):
         if any(k['x0'] - 8 <= b_['x0'] and b_['x1'] <= k['x1'] + 8 and k['y0'] - 8 <= b_['y0'] and b_['y1'] <= k['y1'] + 8 for k in keep): continue
         keep.append(b_)
+    for b_ in keep:                     # a title set on the top rule where the rule is too faint to show a gap
+        if b_['top'] and not b_['bogi'] and o is not None and not (ytop > FRAME[1] + 20 and b_['y0'] < ytop + 60):   # (the notice box under the title box)
+            t_ = next((t for t in (title_on_rule(o, b_['y0'] + d, b_['x0'], b_['x1']) for d in (0, 3, 6)) if t), None)
+            if t_: b_.update(bogi=True, tx=t_[0], gap=t_[1])
     return sorted(keep, key=lambda q: q['y0'])
+
+
+def title_on_rule(o, y, xa, xc):
+    """glyphs centred on a box's top rule in its middle (〈 보 기 〉) -> (centre x, gap width) or None"""
+    W = xc - xa; a0 = int(xa + 0.25 * W); c0 = int(xc - 0.25 * W)
+    band = o[max(0, int(y) - 16):int(y) + 17, a0:c0] < 140
+    if not band.size: return None
+    above = band[:12].any(0); below = band[-12:].any(0); mid = band.any(0)
+    if mid.mean() > 0.8: return None                                   # the rule itself runs through
+    sg = segs_1d(above & below, 30, 3)                                 # glyphs across the rule, not text under it
+    if not sg: return None
+    lo, hi = sg[0][0], sg[-1][1]
+    if not 40 <= hi - lo <= 300 or len(sg) > 6: return None
+    cx = a0 + (lo + hi) / 2
+    if abs(cx - (xa + xc) / 2) > 0.2 * W: return None
+    return int(cx), int(hi - lo + 60)
 
 
 # ------------------------------------------------------------------ row helpers

@@ -314,9 +314,9 @@ def _pp_line(b, ppocr):
     return text, conf * 100, marks
 
 
-BOLD = os.environ.get('OCR_BOLD', '0') == '1'     # off: word/line stroke width is not reliable enough on photos
-BOLD_LINE = os.environ.get('OCR_BOLD_LINE', '1') == '1'
-BOLD_P = float(os.environ.get('OCR_BOLD_P', 0.85))      # bold: the classifier at least this sure
+BOLD = os.environ.get('OCR_BOLD', '1') == '1'     # bold words (emphasis like 않은 / 부정행위로); whole lines are not reliable on photos
+BOLD_LINE = os.environ.get('OCR_BOLD_LINE', '0') == '1'
+BOLD_P = float(os.environ.get('OCR_BOLD_P', 0.9))      # bold: the classifier at least this sure
 # logistic regression on bold_feats, fitted to synthetic words (regular / bold Myeongjo, Gothic, Noto, Tinos,
 # Arimo; blurred, noised, rescaled like photographed print)
 BOLD_W = np.array([40.1419, 3.1717, -27.7303, 8.2761, -0.6686, 19.3124, -1.3588, -0.3944, -9.108], np.float32)
@@ -362,6 +362,12 @@ def bold_feats(g, han):
     return np.array([sw1, cover, sw2, dark, float(han), sw1 * han, cover * han, sw2 * han, 1.0], np.float32)
 
 
+def _boldable(w):
+    """a word worth marking bold: two or more Hangul syllables, or a Latin word of four letters or more
+    (short words and lone signs give the stroke-width classifier too little ink)"""
+    return len(re.findall(r'[가-힣]', w)) >= 2 or len(re.findall(r'[A-Za-z]', w)) >= 4
+
+
 def bold_marks(text, weights, med, marks):
     """'b' on the words the classifier is sure are bold and its neighbours are not, or on the whole line
     when nearly all its words are"""
@@ -369,7 +375,7 @@ def bold_marks(text, weights, med, marks):
     m = list(marks) if marks else [''] * len(text)
     ps = np.array([w for _, _, w, _ in weights]); mid = float(np.median(ps))
     if BOLD_LINE and len(ps) >= 2 and mid >= BOLD_P and (ps >= 0.6).mean() >= 0.75: spans = [(0, len(text))]
-    else: spans = [(i0, i1) for i0, i1, w, _ in weights if w >= BOLD_P and w - mid >= 0.35 and len(ps) >= 3]
+    else: spans = [(i0, i1) for i0, i1, w, _ in weights if w >= BOLD_P and w - mid >= 0.35 and len(ps) >= 3 and _boldable(text[i0:i1])]
     if not spans: return marks
     for i0, i1 in spans:
         for k in range(i0, min(i1, len(text))):

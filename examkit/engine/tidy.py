@@ -182,6 +182,17 @@ def r_choice_cells(doc, rep):
         set_text(rep, ln, t, '선지 칸')
 
 
+@rule('T00b', '배점 표기')
+def r_points_tail(doc, rep):
+    """a question line read with its points inline and the bracket cut ('… 것은? [3점') -> the right-aligned
+    points label '…것은?»[3점]' the builder knows"""
+    for ln in doc.body():
+        if '»' in ln.text: continue
+        m = re.search(r'\s*\[\s*(\d+(?:\.\d)?)\s*점\s*\]?\s*$', ln.text)
+        if not m or not re.search(r'[?？.)]\s*$', ln.text[:m.start()]): continue
+        set_text(rep, ln, ln.text[:m.start()].rstrip() + f'»[{m.group(1)}점]', '배점 표기')
+
+
 @rule('T01', '공백 정리')
 def r_spaces(doc, rep):
     for ln in doc.body(draft=True):

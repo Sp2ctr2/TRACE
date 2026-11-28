@@ -240,7 +240,7 @@ def strip_tails(t):
     t = re.sub(r'([.?!])\s*[^\w가-힣\s"”’」』)\]]{1,3}$|([.?!])\s*[A-Za-z×]{1,2}[.,]?$', lambda m_: m_.group(1) or m_.group(2), t)  # '.C' '.×.' marks
     # after sentence-final punctuation: a short tail without real words is a mark ("/ k", "N", "X()", "0 / 1")
     m = re.match(r'^(.*[.?!"”’」』\])])(\s+\S.{0,5})$', t)
-    if m and not re.search(r'[가-힣]{2}|[A-Za-z]{3}', m.group(2)): t = m.group(1)
+    if m and not re.search(r'[가-힣]|[A-Za-z]{3}', m.group(2)): t = m.group(1)
     # leading 1-2 char Latin/digit junk glued in front of Korean text ("D 있다", "AD D<제1수>")
     m = re.match(r'^((?:[A-Za-z0-9]{1,2}\s+){1,2})([가-힣<「『(\[])', t)
     if m and not re.match(r'^\d+\s*\.', t): t = t[len(m.group(1)):]

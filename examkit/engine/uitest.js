@@ -23,7 +23,13 @@ function log(...a) { console.log(...a); }
   const root = path.join(work, 'ui'); fs.mkdirSync(root); fs.mkdirSync(path.join(work, 'shots'));
   const srvLog = fs.openSync(path.join(work, 'server.log'), 'w');
   const srv = spawn(...ek(['ui', root, '--port', String(port)], { stdio: ['ignore', srvLog, srvLog] }));
-  await new Promise((r) => setTimeout(r, 1500));
+  // wait until the UI server answers (cold Python start can take a while on CI machines)
+  let up = false;
+  for (let i = 0; i < 120 && !up; i++) {
+    try { const r = await fetch(`http://127.0.0.1:${port}/api/profiles`); up = r.ok; } catch (e) { /* not yet */ }
+    if (!up) await new Promise((r) => setTimeout(r, 500));
+  }
+  if (!up) { srv.kill(); throw new Error('UI server did not start: ' + (() => { try { return fs.readFileSync(path.join(work, 'server.log'), 'utf8'); } catch (e) { return ''; } })()); }
   const results = {};
   try {
     for (const br of want) {
@@ -36,6 +42,8 @@ function log(...a) { console.log(...a); }
       p.on('pageerror', (e) => errs.push(e.message));
       p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(m.text()); });
       p.on('response', (r) => { if (r.status() >= 400) errs.push(`HTTP ${r.status()} ${decodeURIComponent(r.url()).replace(/^https?:\/\/[^/]+/, '')}`); });
+      const pending = new Set();
+      p.on('request', (r) => pending.add(r.url())); p.on('requestfinished', (r) => pending.delete(r.url())); p.on('requestfailed', (r) => pending.delete(r.url()));
       const shot = (n) => p.screenshot({ path: path.join(work, 'shots', `${br}-${n}.png`) });
       const waitJob = async (ms) => {
         await p.waitForTimeout(900);
@@ -43,7 +51,8 @@ function log(...a) { console.log(...a); }
         await p.waitForTimeout(1500); return p.textContent('#logTitle');
       };
       try {
-        await p.goto(`http://127.0.0.1:${port}/`); await p.waitForTimeout(1000);
+        await p.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+        await p.waitForSelector('#examList li', { timeout: 60000 }); await p.waitForTimeout(500);
         await p.click('#newExamBtn');
         await p.fill('#newForm input[name=name]', 'uitest-' + br);
         await p.fill('#newForm input[name=title]', 'UI 테스트 ' + br);
@@ -75,7 +84,7 @@ function log(...a) { console.log(...a); }
       } catch (e) {
         const toast = await p.textContent('#toast').catch(() => '');
         const logt = await p.textContent('#logBody').catch(() => '');
-        results[br] = 'FAIL ' + e.message.split('\n')[0] + (toast ? ` | 화면 알림: ${toast}` : '') + (errs.length ? ` | ${errs.join(' | ')}` : '')
+        results[br] = 'FAIL ' + e.message.split('\n')[0] + (pending.size ? ` | pending: ${[...pending].slice(0, 5).join(', ')}` : '') + (toast ? ` | 화면 알림: ${toast}` : '') + (errs.length ? ` | ${errs.join(' | ')}` : '')
           + (logt ? `\n--- job log ---\n${logt.slice(-1500)}` : '');
         await shot('fail');
       }

@@ -171,7 +171,7 @@ def analyse(n):
 
 
 import glob as _g
-TOTAL = len([p for p in _g.glob(E + '/scan/w[0-9]*.png') if '_raw' not in p])
+TOTAL = int(os.environ.get('EK_TOTAL') or 0) or len([p for p in _g.glob(E + '/scan/w[0-9]*.png') if '_raw' not in p])   # EK_TOTAL: pages laid out one by one (browser)
 def CONT(n):
     if n >= TOTAL: return None
     return '뒷면 계속' if n % 2 else '다음 장 계속'

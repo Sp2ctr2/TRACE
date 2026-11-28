@@ -373,6 +373,44 @@ def busy():
     return to_js(sorted({j['exam'] for j in (U.JOBS.values() if U else []) if j.get('code') is None}))
 
 
+async def pipelined(d, log, job):
+    """a new exam, page by page and overlapped: page n is straightened, dewarped and laid out, then its
+    text is read by the model workers while the next page is straightened here (total ~ the slower of the
+    two instead of their sum; the first page can be reviewed after seconds).  Same steps and files as the
+    whole-exam order.  -> 0 when done (auto goes on with tidy), an exit code, or None (not possible here:
+    the whole-exam order)"""
+    total = len(U.sources(d)) if U else 0
+    if total < 1: return None
+    env = {'EK_TOTAL': str(total)}; scan = _anchor(d) != 'scan'
+    # pages read at once: two keep the model runners busy between one page's rounds (one on phones: memory)
+    par = max(1, int(os.environ.get('EK_OCR_PAGES') or 2))
+    done = asyncio.ensure_future(asyncio.sleep(0)); chains = [done] * par; T = dict(warp=0.0, dewarp=0.0, layout=0.0)
+    async def read(n, prev):
+        await prev
+        p = d + f'/c/p{n}.txt'
+        if os.path.exists(p) and '«row' in open(p, encoding='utf-8').read():
+            await model_step('ocr.py', [n], d, log, only=[p])
+            log.write(f'글자 인식 완료: {n}쪽\n'); log.flush()
+        await tick(job)
+    failed = []
+    for n in range(1, total + 1):
+        t0 = time.time()
+        if inproc('warp.py', [n], d, out=log)[0]: failed.append(n); continue       # the other pages go on
+        T['warp'] += time.time() - t0; await tick(job)
+        if scan:
+            t0 = time.time(); inproc('dewarp.py', [n], d, out=log); T['dewarp'] += time.time() - t0; await tick(job)
+        t0 = time.time()
+        if await model_step('layout.py', [n], d, log, env=env, only=[d + f'/p{n}.py', d + f'/c/p{n}.txt']):
+            await asyncio.gather(*chains); return 1
+        T['layout'] += time.time() - t0; await tick(job)
+        chains.append(asyncio.ensure_future(read(n, chains[-par])))   # its text, while the next page is straightened
+    await asyncio.gather(*chains)
+    log.write('(' + ' · '.join(f'{k}.py {v:.1f}s' for k, v in T.items()) + ')\n')
+    if failed:
+        log.write(f'펴기 실패: {failed}쪽 → 원본 탭 › 모서리로 4점 지정 후 다시 자동 처리\n'); return 1
+    return 0
+
+
 async def auto(d, log, args, job):
     if not os.path.exists(d + '/config.json'): ek_new(d, 'auto')
     if not [p for p in glob.glob(d + '/src/*') if os.path.isfile(p)]:
@@ -393,6 +431,9 @@ async def auto(d, log, args, job):
         if json.load(open(d + '/config.json', encoding='utf-8')).get('profile_auto'):      # format from the photos
             t0 = time.time(); inproc('detect.py', ['--auto'], d, out=log)
             log.write(f'(detect.py {time.time() - t0:.1f}s)\n'); await tick(job)
+        rc = await pipelined(d, log, job)
+        if rc: return rc
+    if not os.path.exists(d + '/scan/w1.png'):
         t0 = time.time()
         if inproc('warp.py', (), d, out=log)[0]:
             log.write('펴기 실패 쪽 있음 → 원본 탭 › 모서리로 4점 지정 후 다시 자동 처리\n'); return 1

@@ -109,6 +109,15 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
 * 단어 간격 사라짐, 발문 번호 누락, 정답/배점 개수 ≠ 문항 수, 시험지 [N점] ≠ config.points, 쪽 수
 * WARN: 자간 매우 좁음, 장평 0.86 미만, 원본과 배치가 크게 다른 줄(`qa_lines.png`: 위=내 것/아래=원본)
 
+## 5-1. 검수 후 남은 차이 고치기 (줄 옵션)
+
+QA WARN은 "원본과 다르게 보일 수 있는 줄"이다. `ek check`/UI 나란히 보기로 확인하고:
+* 다른 글꼴로 인쇄된 줄 → `{font=dotum}` (어느 글꼴인지는 `ek fontfit`이 줄 단위로 제안)
+* 원본보다 넓거나 좁은 줄(공통 자간이 안 맞음) → `{own=1}`: 그 줄을 스캔에서 잰 폭에 맞춤
+* 학생 필기가 겹쳐 대조가 안 되는 줄(확인 후) → `{pencil=1}`: 스캔 대조에서 제외
+* 볼드 제목 줄 → `**…**` + `{font=gothic}` 등
+영어/국어 실제 시험 둘 다 이 방법으로 QA 경고 0개.
+
 ## 6. 사용자 요구사항 / 교훈 (반드시 지킬 것)
 
 * **원본과 같게**: 줄 위치·줄바꿈·박스 위치는 원본대로. 손글씨(○×, 빗금, 메모, 답, 확인란 도장)는 전부 제거, 인쇄된 밑줄/네모는 유지.
@@ -127,7 +136,7 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
 ```bash
 ek warp|dewarp|layout|ocr <dir> [pages]   ek grid <dir>   ek boxes <dir> n   ek rows <dir> n x0 x1 y0 y1
 ek quick <dir> (미리보기 m*.png)   ek check <dir> [n] (단별 대조 시트)   ek score <dir>   ek fontfit <dir> [fonts]
-ek build <dir> [name]   ek qa <dir>   ek selftest [a4photo b4frame pdfscan a4onecol b4threecol]   ek ocreval <dir>   ek ui [work_root]
+ek build <dir> [name]   ek qa <dir>   ek uitest [chromium firefox webkit]   ek selftest [a4photo b4frame pdfscan a4onecol b4threecol]   ek ocreval <dir>   ek ui [work_root]
 ```
 
 ## 8. 내부 구조

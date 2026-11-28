@@ -93,14 +93,18 @@ for g, L in ch.items():
         if 4 < abs(x - med) < 60: F(f'{g[0]}쪽 {k}: 선지 시작 위치가 다른 선지와 {x - med:+.1f}px 다름')
 
 # ---------- spacing quality
+PL = json.load(open(E + '/place.json')) if os.path.exists(E + '/place.json') else {}
+PEND = []      # squeeze warnings: kept only if the squeezed line still does not match the scan
 for k, v in lines.items():
     if not body_line(k, v): continue
     t = v['text']
     if ' ' in t.strip() and v['ws'] < -2.5: F(f"{v['page']}쪽 {k}: 단어 간격이 사라짐(ws={v['ws']:.1f}) — “{t[:22]}…”")
-    if v['ls'] < -1.6: Wn(f"{v['page']}쪽 {k}: 자간 매우 좁음(ls={v['ls']:.1f}) — “{t[:22]}…”")
+    fit = PL.get(k, {})
+    if v['ls'] < -1.6 and not (fit.get('sc', 0) >= 0.85 and v['ls'] >= fit.get('ls', 0) - 0.8):   # tighter than the original
+        PEND.append((k, f"{v['page']}쪽 {k}: 자간 매우 좁음(ls={v['ls']:.1f}, 원본 {fit.get('ls', float('nan')):.1f}) — “{t[:22]}…”"))
     m = re.search(r'scaleX\(([\d.]+)\)', v['tf'])
-    if m and float(m.group(1)) < 0.86: Wn(f"{v['page']}쪽 {k}: 장평 {float(m.group(1)):.2f}")
-    if v['fs'] and v['fs'] < 26.5: Wn(f"{v['page']}쪽 {k}: 글자 크기 축소 {v['fs']:.1f}px")
+    if m and float(m.group(1)) < 0.86: PEND.append((k, f"{v['page']}쪽 {k}: 장평 {float(m.group(1)):.2f}"))
+    if v['fs'] and v['fs'] < 26.5 and not meta.get(k, {}).get('fsz'): Wn(f"{v['page']}쪽 {k}: 글자 크기 축소 {v['fs']:.1f}px")
     if v['ls'] > 4.5: Wn(f"{v['page']}쪽 {k}: 자간 과도(ls={v['ls']:.1f})")
 
 # ---------- answers / points vs questions
@@ -137,7 +141,7 @@ try:
     _g = np.exp(-0.5 * (np.arange(-12, 13) / 3.0) ** 2); _g /= _g.sum()
     O, M, res = {}, {}, []
     for k, mt in meta.items():
-        if mt.get('kind') not in ('j', 'n', 'L') or k not in lines: continue
+        if mt.get('kind') not in ('j', 'n', 'L') or k not in lines or mt.get('pencil'): continue   # {pencil=1}: reviewed, handwriting over the scan line
         n = mt['n']
         if n not in O:
             def _norules(b):                                   # box borders / dividers are not text
@@ -156,6 +160,11 @@ try:
         best = max(float((a[max(0, s):len(a) + min(0, s)] * b[max(0, -s):len(b) - max(0, s)]).sum()) for s in range(-8, 9))
         res.append((best / (na * nb), k))
     res.sort()
+    SC = {k: s for s, k in res}
+    for k, msg in PEND:
+        if meta.get(k, {}).get('pencil'): continue          # reviewed line (handwriting over it): squeeze accepted
+        if SC.get(k, -1) < 0.6: Wn(msg + f' (원본 대조 {SC.get(k, float("nan")):.2f})')
+    PEND = []
     low = [(s, k) for s, k in res if s < 0.0]
     if low: Wn(f'원본과 배치가 크게 다른 줄 {len(low)}개 (연필 자국 때문일 수 있음): ' + ', '.join(k for _, k in low[:20]))
     if res:
@@ -173,6 +182,7 @@ try:
         cv2.imwrite(E + '/qa_lines.png', np.vstack([np.pad(r, ((0, 0), (0, Wd - r.shape[1]), (0, 0)), constant_values=255) for r in rows_]))
 except Exception as ex:
     Wn(f'점수 계산 생략: {ex}')
+for k, msg in PEND: Wn(msg)                       # scoring unavailable: report all squeezes
 
 rep = ['QA ' + ('FAIL' if fails else 'PASS') + f'  (fail {len(fails)}, warn {len(warns)})']
 rep += ['FAIL  ' + m for m in fails] + ['WARN  ' + m for m in warns]

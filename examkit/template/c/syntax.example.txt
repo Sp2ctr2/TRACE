@@ -19,3 +19,6 @@
 {n}※ 시험시 유의사항 안내 ※
 1. 휴대폰 및 전자기기를 사용하거나 소지하면 __부정행__
 {n}__위로 간주되어 0점 처리__됩니다.
+% Review flags on a line: {own=1} use this line's own measured spacing (not the shared choice spacing)
+%   {font=dotum} a single line in another font   {pencil=1} handwriting over this line in the photo:
+%   excluded from the scan-match check (set only after looking at it)

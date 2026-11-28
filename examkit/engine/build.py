@@ -149,6 +149,8 @@ def textline(x, yc, html, w=None, size=30, cls="", key="", meta=None):
         ws = max(ws, WSMIN)
         if role in ('stem', 'choice'): ls, ws = QROLE.get(role, (QLS, QWS))
         if role == 'choice' and _is_eng(html): ls, ws = QENG.get(_f or '', (ls, ws))
+        if meta and meta.get('own') and (PLACE.get(key) or {}).get('sc', 0) >= 0.6:      # {own=1}: spacing measured on this line
+            ls, ws = PLACE[key]['ls'], max(WSF2, PLACE[key]['ws'])
         if role == 'choice' and tg['tl'] is not None: tg = dict(tg, tl=tg['tl'] + CHDX)
         xl = tg['tl'] if tg['tl'] is not None else x
         _y = meta['y'] if meta else None
@@ -162,6 +164,8 @@ def textline(x, yc, html, w=None, size=30, cls="", key="", meta=None):
         if _pp: _pp = _prc(_pp)
         tr = tg["tr"] if kind != "s" else ((_pp - 89) if _pp else tg["tr"])
         if kind == 's': kind = 'n'
+        if meta and meta.get('own') and kind == 'n' and meta.get('r'):      # {own=1}: same width as the printed line
+            kind = 'j'; tr = min(tr if tr else 1e9, float(meta['r']) + 1)
         cls2 = " ".join(c_ for c_ in cls.split() if c_ not in ('j', 'mx', 'shr')) + " fin"
         st = (f"left:{xl:.1f}px;top:{Y(yc) - size * 0.56:.1f}px;font-size:{size}px;letter-spacing:{ls:.2f}px;word-spacing:{ws:.2f}px;"
               f"--tr:{tr:.1f};--tl:{xl:.1f};--k:{kind};")
@@ -331,13 +335,14 @@ def parse(path):
         if cur["opts"].get("sq"):
             cur["lines"].append(line.replace("'", "\ue000")); continue
         out = []; inmath = False
+        _pre = re.match(r'^\{[^}]*\}', line); _pl = _pre.end() if _pre else 0      # flags prefix = line start
         for ch in line:
             if ch == '$' and not (out and out[-1] == '\\'): inmath = not inmath
             if inmath or ch == '$': out.append(ch); continue
             if ch == '"':
                 out.append('\u201d' if QS[0] else '\u201c'); QS[0] = not QS[0]
             elif ch == "'":
-                prev = out[-1] if out else ' '
+                prev = out[-1] if len(out) > _pl else ' '
                 if (prev in ' \u00a0([{“<' or not out) and not QS[1]:
                     out.append('\u2018'); QS[1] = True          # opening quote
                 elif QS[1] and (prev not in ' ') :
@@ -411,7 +416,9 @@ def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, v
             a = rs[i] if i < len(rs) else None; b = parsed[need[i]][1] if i < len(need) else ''
             print(f"  {i:2d} {('%4d %4d-%4d' % (a['y'], a['l'], a['r'])) if a else '              '} | {b[:40]}")
     out = ""; it = iter(rs); prev_choice = None; prev_role = None
+    segs = []                                    # (start offset in out, line font) for {font=..} lines
     for i, (fl, t) in enumerate(parsed):
+        segs.append((len(out), fl.get('font')))
         key = f"{n}:{colname}.{i}" if colname[-1].isdigit() else f"{n}:{colname}{i}"
         if 'y' in fl: r = dict(y=fl['y'], l=fl.get('x', x0), r=fl.get('r', x1))
         else:
@@ -431,7 +438,8 @@ def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, v
         prev_role = role
         ROLE[f"{n}:{colname}.{i}" if colname[-1].isdigit() else f"{n}:{colname}{i}"] = role
         meta = dict(n=n, y=r['y'], l=xl, r=xr, x0=x0, x1=x1, fx='x' in fl, fr='r' in fl, kind='n' if 'n' in fl else 'j',
-                    choice=isch, parent=prev_choice if cont else None, cr=_cr(CR[0], r['y']), cl=_cr(CL_[0], r['y']), role=role)
+                    choice=isch, parent=prev_choice if cont else None, cr=_cr(CR[0], r['y']), cl=_cr(CL_[0], r['y']), role=role,
+                    own=bool(fl.get('own')), fsz=fl.get('size'), pencil=bool(fl.get('pencil')))
         if isch: prev_choice = key
         elif not cont: prev_choice = None
         if ' ¦ ' in t:
@@ -484,6 +492,12 @@ def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, v
             if wn is None: h = h; cls += " mx"; out += textline(xl, r['y'], h, None, size, cls, key, meta).replace('style="', f'style="--mx:{x1 + 4 - xl - CORR.get(key,[0])[0]:.1f};', 1)
             else: out += textline(xl, r['y'], h, wn, size, cls, key, meta)
         size = size_
+    if any(f for _, f in segs):                  # per-line font: wrap the classes of that line's elements
+        res, ends = '', [s for s, _ in segs[1:]] + [len(out)]
+        for (s, f), e in zip(segs, ends):
+            seg = out[s:e]
+            res += seg.replace('class="ln ', f'class="ln ft-{f} ') if f else seg
+        out = res
     return out
 
 CSS = open(KIT + "/engine/style.css").read() + (open(W + "/style.css").read() if os.path.exists(W + "/style.css") else "")

@@ -736,6 +736,12 @@ def save_side(results):
         mt = dict(cfg.get('meta') or {}); mt.update({k: v for k, v in metas[0].items() if v})
         if not mt.get('school'): mt['school'] = cfg.get('school') or G.PROFILE.get('school', '')
         cfg['meta'] = mt
+        # the template's placeholder title / school (nobody typed one): what the paper says
+        import re as _re
+        if mt.get('school') and (not cfg.get('school') or 'OO' in cfg.get('school', '')): cfg['school'] = mt['school']
+        if (not cfg.get('title') or 'OO' in cfg['title']) and mt.get('exam_title'):
+            t = _re.sub(r'\(\s*(\d+)\s*\)', r'\1', f"{mt['exam_title']} {mt.get('subject', '')}")
+            cfg['title'] = _re.sub(r'\s+', ' ', t).strip()
         json.dump(cfg, open(cp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 
 

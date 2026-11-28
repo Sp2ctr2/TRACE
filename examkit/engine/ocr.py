@@ -138,7 +138,7 @@ def ocr_strips(n, reqs, psm='6', scale=None):
         if RESPACE and ws and sum('가' <= ch <= '힣' for ch in text) > 0.5 * len(text.replace(' ', '')):
             text = respace(ws, prof[offs[i][0]:offs[i][1]]) or text
         if circled_at_start(bands[i]) and not re.match(r'^\s*([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
-            text = '\u2460' + ' ' + re.sub(r'^\s*(?:[@©®Ⓒⓒ0O]|\(?\d\)?)\s+', '', text)   # placeholder ①, renumbered in fix_line
+            text = '\u2460' + ' ' + re.sub(r'^\s*(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)   # misread circle -> placeholder ①, renumbered in fix_line
         res.append(text); CONF.append(best[0])
     return res
 

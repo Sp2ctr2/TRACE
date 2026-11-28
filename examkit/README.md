@@ -14,6 +14,20 @@ examkit/ek auto WORK/수학              # 2회차: 빌드 → 엄격 QA → out
 examkit/ek selftest                    # 엔진 자체 점검 (SELFTEST PASS 여야 함)
 ```
 
+## 설치 (Linux · macOS · Windows)
+
+필요: Python 3.9+, Node.js 18+, Chrome/Edge 또는 Chromium (없으면 setup이 Playwright Chromium 설치).
+선택: poppler(`pdftoppm`, 없으면 PyMuPDF 사용), tesseract + 한국어 데이터(OCR 초안용).
+
+```bash
+git clone … && cd TRACE
+examkit/ek setup          # 파이썬 패키지 · Playwright · 글꼴 9종 · KaTeX · (가능하면) tesseract
+examkit/ek selftest       # SELFTEST PASS 확인 (5개 양식 × 사진/스캔/PDF, 약 2분)
+examkit/ek ui WORK        # 브라우저에서 http://127.0.0.1:8765
+```
+Windows는 Git Bash 또는 WSL에서 실행. tesseract: macOS `brew install tesseract tesseract-lang`,
+Windows는 UB-Mannheim 설치본(설치 시 Korean 선택).
+
 ## 0. 화면(UI)으로 쓰기 — `ek ui`
 
 ```bash

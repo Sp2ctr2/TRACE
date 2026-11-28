@@ -941,6 +941,16 @@ def fix_line(t, state):
     return t
 
 
+def junk_line(t, conf):
+    """a row that reads as no words at all: a few symbols / digits without a letter (handwritten scores,
+    ticks, arrows), or two or three letters read with low confidence ('Xn', 'WT')"""
+    core = re.sub(r'\s', '', t)
+    if re.search(r'[가-힣]', core) or re.match(r'^(\d{1,2}\.|[①-⑳㉠-㉭ⓐ-ⓩ]|\[\d|\(\d|[(\[]?[A-Za-z가-힣]\))', core): return False
+    letters = sum(c.isalpha() for c in core)
+    if letters == 0: return len(core) <= 4
+    return len(core) <= 3 and conf < 80
+
+
 def fill(n):
     path = E + f'/c/p{n}.txt'
     if not os.path.exists(path): print(f'p{n}: no c/p{n}.txt (run ek layout first)'); return
@@ -971,6 +981,8 @@ def fill(n):
         if conf < 0:                                            # nothing printed in the row: skipped (draws nothing)
             out.append('@'); touched.add(blk[0]); filled += 1; continue
         txt = fix_line(t, state) if t.strip() else ''
+        if txt.strip() and junk_line(txt, conf):             # pencil marks only ('<27', '>', 'X'): skipped
+            out.append('@'); touched.add(blk[0]); filled += 1; continue
         if not txt.strip(): txt = '«OCR 실패 — 직접 입력»'
         else:
             mk = MARKS[where[i]] if where[i] < len(MARKS) else ''

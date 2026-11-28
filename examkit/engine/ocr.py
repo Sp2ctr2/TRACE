@@ -236,7 +236,7 @@ def pp_lines(bands):
             import hashlib, _ekweb
             L_ = _ekweb.__dict__.setdefault('OCRLINE', {})
             g_ = np.ascontiguousarray(b0)
-            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE, RULES, RINGS, UNDER, LM, LM_W, LM_TOP, LM_MIN)).encode()).hexdigest()
+            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE, RULES, RINGS, UNDER, LM, LM_W, LM_TOP, LM_MIN, LM_QUOTE, LM_MARGIN)).encode()).hexdigest()
             if lk in L_: res.append(L_[lk][0]); CONF.append(L_[lk][1]); MARKS.append(L_[lk][2]); continue
             m0 = ppocr.misses()
         text, conf, marks = _pp_line(b0, ppocr)
@@ -313,22 +313,29 @@ LM = os.environ.get('OCR_LM', '1') == '1' and __import__('kolm').available()
 LM_W = float(os.environ.get('OCR_LM_W', 5.0))         # weight of the recogniser's own log probability
 LM_TOP = float(os.environ.get('OCR_LM_TOP', 0.85))   # unsure: its best syllable below this
 LM_MIN = float(os.environ.get('OCR_LM_MIN', 0.05))   # alternatives at least this likely
+LM_QUOTE = os.environ.get('OCR_LM_QUOTE', '1') == '1'
+LM_MARGIN = float(os.environ.get('OCR_LM_MARGIN', 3.0))   # bits the change must win by (at most 2 per line)
 
 
 def lm_fix(text, xs, alt):
     """Korean syllables the recogniser was unsure of: among the syllables it offered at that place, the
     one the syllable n-gram model (kolm.py) finds most likely in its context (3 either side) together with
-    the recogniser's own probability (문향 -> 문항, 디를 -> 다를, 비랍니다 -> 바랍니다)"""
+    the recogniser's own probability (문향 -> 문항, 디를 -> 다를, 비랍니다 -> 바랍니다), only when it wins clearly,
+    at most twice a line, and not in quoted speech"""
     import kolm
-    t = list(text)
+    if LM_QUOTE and re.search(r'["“”]', text): return text                # speech: dialect and sounds the statistics do not know
+    t = list(text); n = 0
     for i, c in enumerate(t):
         a = alt.get(xs[i]) if xs[i] is not None else None
         if not a or not ('가' <= c <= '힣'): continue
         cands = [(h, q) for h, q in a if '가' <= h <= '힣' and q >= LM_MIN]
-        if len(cands) < 2 or cands[0][1] >= LM_TOP: continue
+        if len(cands) < 2 or cands[0][1] >= LM_TOP or c not in dict(cands): continue
         lo, hi = max(0, i - 3), min(len(t), i + 4)
         sc = lambda h, q: kolm.logp(''.join(t[lo:i] + [h] + t[i + 1:hi]), False) + LM_W * float(np.log2(q))
-        t[i] = max(cands, key=lambda hq: sc(*hq))[0]
+        best = max(cands, key=lambda hq: sc(*hq))
+        if best[0] != c and sc(*best) - sc(c, dict(cands)[c]) >= LM_MARGIN:
+            t[i] = best[0]; n += 1
+            if n >= 2: break
     return ''.join(t)
 
 

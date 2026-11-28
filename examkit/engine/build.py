@@ -407,7 +407,7 @@ def place_all(n, path):
         skip = tuple(int(v) for v in o["skip"].split("/")) if "skip" in o else ()
         CR[0] = o.get("cr"); CL_[0] = o.get("cl"); CURF[0] = o.get("font")
         blk = place(n, bl["name"], bl["lines"], *bl["box"], skip=skip, size=float(o.get("size", 30)),
-                     thr=float(o.get("thr", 6)), minh=int(o.get("minh", 11)), verbose="v" in o)
+                     thr=float(o.get("thr", 6)), minh=int(o.get("minh", 11)), verbose="v" in o, split=o.get("split") == "1")
         if "font" in o:
             blk = blk.replace('class="ln ', f'class="ln ft-{o["font"]} ')
             pre = f"{n}:{bl['name']}"
@@ -433,8 +433,8 @@ def flags_of(t):
         t = m.group(2)
     return fl, t
 
-def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, verbose=False):
-    rs = [r for i, r in enumerate(rows(n, x0, x1, y0, y1, thr, minh)) if i not in skip]
+def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, verbose=False, split=False):
+    rs = [r for i, r in enumerate(rows(n, x0, x1, y0, y1, thr, minh, split=split)) if i not in skip]   # split=1: touching lines cut (as ek layout drafted them)
     parsed = [flags_of(t) for t in lines]
     for fl, t in parsed:
         if 'y' in fl:

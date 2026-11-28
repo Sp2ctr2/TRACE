@@ -21,6 +21,7 @@ async function api(path, opt = {}) {
   const r = await fetch('/api/' + path, opt);
   const ct = r.headers.get('content-type') || '';
   const body = ct.includes('json') ? await r.json() : await r.text();
+  if (r.status === 401 && body && body.login) { showLogin(); throw new Local('로그인이 필요합니다'); }
   if (!r.ok) throw new Error((body && body.error) || r.statusText);
   return body;
 }
@@ -921,8 +922,41 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keyup', (e) => { if (e.key === ' ') { spaceDown = false; $('#viewer').classList.remove('pan'); } });
 window.addEventListener('beforeunload', (e) => { if (S.dirty && !DEMO) { e.preventDefault(); e.returnValue = ''; } });
 
+/* ================================================================ accounts (ek ui --users) */
+let signupMode = false;
+function showLogin() {
+  $('#loginView').hidden = false; setTimeout(() => $('#lgUser').focus(), 30);
+}
+function setSignup(on) {
+  signupMode = on; $('#loginTitle').textContent = on ? '계정 만들기' : '로그인';
+  $('#lgBtn').textContent = on ? '계정 만들기' : '로그인'; $('#lgSwitch').textContent = on ? '로그인으로' : '계정 만들기';
+  $('#lgPw').autocomplete = on ? 'new-password' : 'current-password'; $('#lgErr').textContent = '';
+}
+$('#lgSwitch').onclick = () => setSignup(!signupMode);
+$('#loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const user = $('#lgUser').value.trim(), password = $('#lgPw').value;
+  if (!user || !password) { $('#lgErr').textContent = '이름과 비밀번호를 입력하세요'; return; }
+  if (signupMode && password.length < 6) { $('#lgErr').textContent = '비밀번호는 6자 이상'; return; }
+  try {
+    const r = await fetch('/api/' + (signupMode ? 'signup' : 'login'), J('POST', { user, password }));
+    const b = await r.json();
+    if (!r.ok) { $('#lgErr').textContent = b.error || '실패했습니다'; return; }
+    location.reload();
+  } catch (err) { $('#lgErr').textContent = err.message; }
+};
+$('#logoutBtn').onclick = async () => { await fetch('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
+
 /* ================================================================ boot */
 (async function boot() {
+  S.me = DEMO ? { users: false } : await api('me').catch(() => ({ users: false }));
+  if (S.me.users) {
+    if (!S.me.signup) $('#lgSwitch').hidden = true;
+    if (!S.me.user) return showLogin();
+    $('#userBox').hidden = false; $('#userName').textContent = S.me.user + ' 님';
+    const k = 'ek.cur.' + S.me.user; const g = store.get; store.get = (key) => g(key === 'ek.cur' ? k : key);
+    const st = store.set; store.set = (key, v) => st(key === 'ek.cur' ? k : key, v);
+  }
   S.profiles = await api('profiles');
   S.tab = store.get('ek.tab') || (DEMO && DEMO.tab) || 'src';
   const qs = new URLSearchParams(DEMO ? '' : location.search);

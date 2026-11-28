@@ -34,6 +34,8 @@ jobs:
       - name: self-test (scanned PDF + phone photo, framed B4 3-column)
         run: examkit/ek selftest pdfscan a4photo b4threecol
         env: { SELFTEST_DIR: '${{ runner.temp }}/st' }
+      - name: accounts (each person sees only their own exams)
+        run: examkit/ek usertest
       - name: UI end-to-end in the installed Chrome/Chromium
         run: examkit/ek uitest chromium
         env: { EK_UITEST_DIR: '${{ runner.temp }}/ui' }

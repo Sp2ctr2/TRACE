@@ -23,6 +23,7 @@
 #   score   <dir>              worst-matching lines
 #   ui      [work_root] [--port N]  ★ web UI (exams, upload, steps, side-by-side editor, QA, PDF)
 #   uidemo  <work_root> <out> [exam..]  read-only static copy of the UI (for sharing a link)
+#   usertest                   accounts test for `ek ui --users` (each person sees only their own exams)
 #   uitest  [chromium firefox webkit]  UI end-to-end test in real browsers (missing browsers are skipped)
 #   selftest                   synthetic end-to-end test on non-CNU formats (must print SELFTEST PASS)
 set -e
@@ -45,6 +46,7 @@ if [ "$cmd" = selftest ]; then exec "$PY" "$KIT/engine/selftest.py" "$@"; fi
 if [ "$cmd" = ui ]; then exec "$PY" "$KIT/engine/ui_server.py" "$@"; fi
 if [ "$cmd" = uidemo ]; then exec "$PY" "$KIT/engine/ui_demo.py" "$@"; fi
 if [ "$cmd" = uitest ]; then exec node "$KIT/engine/uitest.js" "$@"; fi
+if [ "$cmd" = usertest ]; then exec "$PY" "$KIT/engine/usertest.py" "$@"; fi
 export EXAM="$(apath "$1")"; shift || true
 export PYTHONPATH="$ENG$PSEP$EXAM"
 py() { "$PY" "$ENG/$1" "${@:2}"; }

@@ -401,3 +401,12 @@ body.noside .bar .brand{width:auto}
 @media (max-width:900px){#sideBtn{display:none}}
 .stage svg line.gd{stroke:#111113;stroke-width:1;stroke-dasharray:6 6;vector-effect:non-scaling-stroke;opacity:.75}
 .stage svg line.gd.r{stroke:#71717a} .stage svg line.gd.t{stroke:#a16207;stroke-dasharray:2 5}
+.login{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:90;padding:16px}
+.login-card{width:min(360px,100%);display:flex;flex-direction:column;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:28px 28px 22px;box-shadow:var(--pop-shadow)}
+.login-card .brand{width:auto;margin-bottom:18px}
+.login-card h2{margin:0 0 8px}
+.login-card label{font-size:12.5px;color:var(--text-2);margin-top:6px}
+.login-card input{width:100%;height:36px!important}
+.login-card .btn.primary{height:36px;margin-top:14px}
+.login-card .link{align-self:center;margin-top:8px}
+.lg-err{min-height:18px;font-size:12.5px;color:var(--bad)}

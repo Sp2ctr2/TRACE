@@ -1,4 +1,8 @@
-"""examkit web UI.   usage: ek ui [work_root] [--port 8765] [--host 127.0.0.1]
+"""examkit web UI.   usage: ek ui [work_root] [--port 8765] [--host 127.0.0.1] [--users [--no-signup]]
+
+--users: accounts.  Everyone signs in and works in <work_root>/users/<name>/ — exams, images, files and
+job logs of other people are not listed and cannot be opened.  --no-signup: only existing accounts
+(add one with  ek ui <work_root> --add-user NAME).
 
 Serves examkit/ui/ and a small JSON API over the exam folders inside work_root
 (each sub-folder with a config.json is an exam).  Standard library only.
@@ -14,9 +18,65 @@ UI = os.path.join(KIT, 'ui')
 args = sys.argv[1:]
 PORT = int(args[args.index('--port') + 1]) if '--port' in args else 8765
 HOST = args[args.index('--host') + 1] if '--host' in args else '127.0.0.1'
-pos = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or not args[i - 1].startswith('--'))]
+pos = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in ('--port', '--host', '--add-user'))]
 ROOT = os.path.abspath(pos[0] if pos else os.environ.get('EXAMKIT_WORK', os.path.join(os.getcwd(), 'WORK')))
 os.makedirs(ROOT, exist_ok=True)
+USERS = '--users' in args or os.environ.get('EK_USERS') == '1'
+SIGNUP = '--no-signup' not in args
+CUR = threading.local()                                  # per request: .user, .root
+ACC_P, SES_P = os.path.join(ROOT, '.accounts.json'), os.path.join(ROOT, '.sessions.json')
+USER_RE = re.compile(r'^[\w가-힣.\-]{2,32}$')
+ALOCK = threading.Lock()
+
+
+def _load(p):
+    try: return json.load(open(p, encoding='utf-8'))
+    except Exception: return {}
+
+
+ACC = _load(ACC_P); SESS = _load(SES_P)
+
+
+def _pw(pw, salt):
+    import hashlib
+    return hashlib.pbkdf2_hmac('sha256', pw.encode(), bytes.fromhex(salt), 200_000).hex()
+
+
+def add_user(name, pw):
+    import secrets
+    if not USER_RE.match(name or ''): raise ValueError('이름은 한글/영문/숫자 2~32자')
+    if len(pw or '') < 6: raise ValueError('비밀번호는 6자 이상')
+    with ALOCK:
+        if name in ACC: raise ValueError('이미 있는 이름입니다')
+        salt = secrets.token_hex(16)
+        ACC[name] = dict(salt=salt, hash=_pw(pw, salt), created=int(time.time()))
+        json.dump(ACC, open(ACC_P, 'w', encoding='utf-8'), ensure_ascii=False)
+    os.makedirs(os.path.join(ROOT, 'users', name), exist_ok=True)
+
+
+def check_user(name, pw):
+    import hmac
+    a = ACC.get(name or '')
+    if not a: _pw(pw or '', '00' * 16); return False         # same cost either way
+    return hmac.compare_digest(a['hash'], _pw(pw or '', a['salt']))
+
+
+def new_session(name):
+    import secrets
+    tok = secrets.token_urlsafe(32)
+    with ALOCK:
+        SESS[tok] = dict(user=name, t=int(time.time()))
+        json.dump(SESS, open(SES_P, 'w'))
+    return tok
+
+
+def uroot():
+    return getattr(CUR, 'root', None) or ROOT
+
+
+if '--add-user' in args:
+    import getpass
+    nm = args[args.index('--add-user') + 1]; add_user(nm, getpass.getpass(f'{nm} 비밀번호: ')); print('추가됨:', nm); sys.exit()
 PLACEHOLDER = ('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="560" viewBox="0 0 400 560"><rect width="400" height="560" fill="#eef0f4"/>'
                '<text x="200" y="290" font-size="22" text-anchor="middle" fill="#8a93a5" font-family="sans-serif">준비 중…</text></svg>').encode()
 STEPS = {'rewarp', 'warp', 'dewarp', 'layout', 'ocr', 'tidy', 'quick', 'build', 'qa', 'auto', 'check', 'fontfit', 'grid'}
@@ -27,7 +87,7 @@ NAME_RE = re.compile(r'^[\w가-힣][\w가-힣 .()\-]{0,60}$')
 # ------------------------------------------------------------------ helpers
 def exam_dir(name):
     if not NAME_RE.match(name or ''): raise ValueError('bad exam name')
-    d = os.path.join(ROOT, name)
+    d = os.path.join(uroot(), name)
     if not os.path.isfile(os.path.join(d, 'config.json')): raise FileNotFoundError(name)
     return d
 
@@ -55,7 +115,7 @@ def exam_info(name):
     d = exam_dir(name); cfg = json.load(open(d + '/config.json', encoding='utf-8'))
     pdfs = sorted(glob.glob(d + '/out/*.pdf'), key=os.path.getmtime)
     txt = ''.join(open(p, encoding='utf-8').read() for p in glob.glob(d + '/c/p*.txt'))
-    running = [j for j in JOBS.values() if j['exam'] == name and j['code'] is None]
+    running = [j for j in JOBS.values() if j['exam'] == name and j.get('root') == uroot() and j['code'] is None]
     return dict(name=name, title=cfg.get('title', ''), profile=cfg.get('profile', 'cnu-b4'), src=src_files(d),
                 pages=pages(d), pyfiles=sorted(int(m.group(1)) for p in glob.glob(d + '/p[0-9]*.py') for m in [re.fullmatch(r'p(\d+)\.py', os.path.basename(p))] if m),
                 pdf=os.path.relpath(pdfs[-1], d) if pdfs else None, qa=qa_head(d),
@@ -224,7 +284,7 @@ def run_job(name, step, extra):
     kw = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
     proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=d, **kw)
     job = dict(id=jid, exam=name, step=step, cmd=' '.join(os.path.basename(c) if c.endswith('ek') else c for c in cmd if not c.lower().endswith(('bash', 'bash.exe'))),
-               log=log, start=time.time(), end=None, code=None, proc=proc)
+               log=log, start=time.time(), end=None, code=None, proc=proc, root=uroot())
     with JLOCK: JOBS[jid] = job
 
     def wait():
@@ -348,8 +408,18 @@ class H(BaseHTTPRequestHandler):
     def json_body(self):
         b = self.body(); return json.loads(b) if b else {}
 
+    def session(self):
+        c = self.headers.get('Cookie') or ''
+        m = re.search(r'(?:^|;\s*)ek_s=([\w\-]+)', c)
+        se = SESS.get(m.group(1)) if m else None
+        return (m.group(1), se['user']) if se and se.get('user') in ACC else (None, None)
+
     def route(self, method):
         u = urllib.parse.urlparse(self.path); q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        CUR.user = None; CUR.root = ROOT
+        if USERS:
+            tok, user = self.session()
+            if user: CUR.user = user; CUR.root = os.path.join(ROOT, 'users', user); os.makedirs(CUR.root, exist_ok=True)
         parts = [urllib.parse.unquote(p) for p in u.path.strip('/').split('/') if p]
         try:
             return self.dispatch(method, parts, q)
@@ -377,22 +447,40 @@ class H(BaseHTTPRequestHandler):
             return self.static('/'.join(P))
         P = P[1:]
         if P == ['profiles']: return self.send(200, profiles())
+        if P == ['me']: return self.send(200, dict(users=USERS, user=CUR.user, signup=SIGNUP))
+        if USERS and P in (['login'], ['signup']) and m == 'POST':
+            j = self.json_body(); name = (j.get('user') or '').strip(); pw = j.get('password') or ''
+            if P == ['signup']:
+                if not SIGNUP: raise PermissionError('계정 만들기가 꺼져 있습니다. 관리자에게 요청하세요')
+                add_user(name, pw)
+            elif not check_user(name, pw):
+                time.sleep(0.6); return self.send(401, dict(error='이름 또는 비밀번호가 맞지 않습니다'))
+            tok = new_session(name)
+            return self.send(200, dict(ok=True, user=name), extra={'Set-Cookie': f'ek_s={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000'})
+        if USERS and P == ['logout'] and m == 'POST':
+            tok, _ = self.session()
+            with ALOCK:
+                SESS.pop(tok, None); json.dump(SESS, open(SES_P, 'w'))
+            return self.send(200, dict(ok=True), extra={'Set-Cookie': 'ek_s=; Path=/; Max-Age=0'})
+        if USERS and not CUR.user: return self.send(401, dict(error='로그인이 필요합니다', login=True))
+        mine = lambda j: j.get('root') == uroot()
+        if len(P) >= 2 and P[0] == 'jobs' and not (P[1] in JOBS and mine(JOBS[P[1]])): raise FileNotFoundError(P[1])
         if len(P) == 3 and P[0] == 'jobs' and P[2] == 'stop' and m == 'POST':
             stop_job(JOBS[P[1]]); return self.send(200, dict(ok=True))
         if P == ['jobs']: return self.send(200, [job_view(j, 10 ** 9) for j in sorted(JOBS.values(), key=lambda j: -j['start'])
-                                                 if not q.get('exam') or j['exam'] == q['exam']][:30])
+                                                 if mine(j) and (not q.get('exam') or j['exam'] == q['exam'])][:30])
         if len(P) == 2 and P[0] == 'jobs': return self.send(200, job_view(JOBS[P[1]], int(q.get('since', 0))))
         if P == ['exams'] and m == 'GET':
             out = []
-            for c in sorted(glob.glob(ROOT + '/*/config.json'), key=os.path.getmtime, reverse=True):
+            for c in sorted(glob.glob(uroot() + '/*/config.json'), key=os.path.getmtime, reverse=True):
                 if os.path.basename(os.path.dirname(c)).startswith('.'): continue
                 try: out.append(exam_info(os.path.basename(os.path.dirname(c))))
                 except Exception: pass
-            return self.send(200, dict(root=ROOT, exams=out))
+            return self.send(200, dict(root=f'{CUR.user} 작업 폴더' if USERS else ROOT, exams=out))
         if P == ['exams'] and m == 'POST':
             j = self.json_body(); name = j.get('name', '').strip()
             if not NAME_RE.match(name): raise ValueError('이름은 한글/영문/숫자/-/_/공백, 60자 이내')
-            d = os.path.join(ROOT, name)
+            d = os.path.join(uroot(), name)
             if os.path.exists(d + '/config.json'): raise ValueError('이미 있는 이름')
             r = subprocess.run(ek_cmd('new', d, j.get('profile') or 'a4-2col'), capture_output=True, text=True)
             if r.returncode: raise ValueError(r.stdout + r.stderr)
@@ -404,15 +492,15 @@ class H(BaseHTTPRequestHandler):
         name = P[1]; d = exam_dir(name); R = P[2:]
         if not R and m == 'DELETE':                     # moved to <root>/.trash, not destroyed
             if any(j['exam'] == name and j['code'] is None for j in JOBS.values()): raise ValueError('작업이 실행 중입니다')
-            os.makedirs(ROOT + '/.trash', exist_ok=True)
-            shutil.move(d, ROOT + f'/.trash/{name}-{int(time.time())}'); return self.send(200, dict(ok=True))
+            os.makedirs(uroot() + '/.trash', exist_ok=True)
+            shutil.move(d, uroot() + f'/.trash/{name}-{int(time.time())}'); return self.send(200, dict(ok=True))
         if not R: return self.send(200, exam_info(name))
         if R == ['duplicate'] and m == 'POST':
             new = self.json_body().get('name') or f'{name} 사본'
             k = 2
-            while os.path.exists(os.path.join(ROOT, new)): new = f'{name} 사본 {k}'; k += 1
+            while os.path.exists(os.path.join(uroot(), new)): new = f'{name} 사본 {k}'; k += 1
             if not NAME_RE.match(new): raise ValueError('이름은 한글/영문/숫자/-/_/공백, 60자 이내')
-            shutil.copytree(d, os.path.join(ROOT, new), ignore=shutil.ignore_patterns('.ui_job_*', '*.bak'))
+            shutil.copytree(d, os.path.join(uroot(), new), ignore=shutil.ignore_patterns('.ui_job_*', '*.bak'))
             return self.send(200, exam_info(new))
         if R == ['search']:
             return self.send(200, search(d, q.get('q', ''), q.get('re') == '1') if q.get('q') else [])
@@ -523,6 +611,6 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     srv = ThreadingHTTPServer((HOST, PORT), H)
-    print(f'examkit UI: http://{HOST}:{PORT}/   (work root {ROOT})', flush=True)
+    print(f'examkit UI: http://{HOST}:{PORT}/   (work root {ROOT}{", 계정 사용" if USERS else ""})', flush=True)
     try: srv.serve_forever()
     except KeyboardInterrupt: pass

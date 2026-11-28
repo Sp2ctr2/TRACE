@@ -233,61 +233,119 @@ def pp_lines(bands):
     return res
 
 
-CIRCLED = os.environ.get('OCR_CIRCLED', '1') == '1'
-CIRC_SET = '①②③④⑤⑥⑦⑧⑨⑩' + '㉠㉡㉢㉣㉤㉥㉦㉧㉨' + 'ⓐⓑⓒⓓⓔⓕⓖ' + '㉮㉯㉰㉱㉲㉳'
+CIRCLED = os.environ.get('OCR_CIRCLED', '0') == '1'      # experimental: exam fonts vary too much
+CIRC_SET = '①②③④⑤⑥⑦⑧⑨' + '㉠㉡㉢㉣㉤㉥㉦㉧㉨' + 'ⓐⓑⓒⓓⓔⓕⓖ' + '㉮㉯㉰㉱㉲㉳'
 _TPL = {}
 
 
-def _norm_glyph(g):
-    """grey glyph crop (white paper) -> 40x40 float, ink=1, blurred a little (tolerates font differences)"""
-    g = cv2.resize(g, (40, 40), interpolation=cv2.INTER_AREA).astype(np.float32)
-    g = np.clip((255 - g) / max(1.0, 255 - float(g.min())), 0, 1)
-    g = cv2.GaussianBlur(g, (5, 5), 1.2)
+def ring_inside(gray, ink=None):
+    """grey crop holding one circled glyph -> its inside with the ring removed (None if no ring)"""
+    ink = (gray < 140).astype(np.uint8) if ink is None else ink
+    cs, hier = cv2.findContours(ink, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    if hier is None: return None
+    outer = [k for k in range(len(cs)) if hier[0][k][3] == -1 and hier[0][k][2] != -1]
+    if not outer: return None
+    k = max(outer, key=lambda k_: cv2.contourArea(cs[k_]))
+    kids = []; j = hier[0][k][2]
+    while j != -1: kids.append(j); j = hier[0][j][0]
+    hole = max(kids, key=lambda j_: cv2.contourArea(cs[j_]))
+    m = np.zeros(gray.shape, np.uint8); cv2.drawContours(m, [cs[hole]], -1, 1, -1)
+    m = cv2.erode(m, np.ones((3, 3), np.uint8))
+    return np.where(m > 0, gray, 255).astype(np.uint8)
+
+
+def _shape(inner):
+    """ring-free inside -> tight ink box, square-padded, 24x24, ink=1, blurred, unit norm"""
+    ys, xs = np.where(inner < 150)
+    if len(xs) < 4: return None
+    g = inner[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    h, w = g.shape; S_ = max(h, w)
+    g = cv2.copyMakeBorder(g, (S_ - h) // 2, S_ - h - (S_ - h) // 2, (S_ - w) // 2, S_ - w - (S_ - w) // 2, cv2.BORDER_CONSTANT, value=255)
+    g = cv2.resize(g, (24, 24), interpolation=cv2.INTER_AREA).astype(np.float32)
+    g = cv2.GaussianBlur(np.clip((255 - g) / 200, 0, 1), (3, 3), 0.8)
     g -= g.mean(); return g / (np.linalg.norm(g) + 1e-6)
 
 
 def circ_templates():
-    """circled numbers / Hangul / Latin letters rendered in the bundled 바탕 and 돋움 faces"""
+    """the insides of circled numbers / Hangul / Latin letters rendered in the bundled 바탕 and 돋움 faces"""
     if _TPL: return _TPL
     from PIL import Image, ImageDraw, ImageFont
     import glob as _g
     fonts = _g.glob(os.path.join(KIT, 'vendor', 'hanb', 'fonts', '*.woff')) + _g.glob(os.path.join(KIT, 'vendor', 'hdot', 'fonts', '*.woff'))
     for f in fonts:
-        try: ft = ImageFont.truetype(f, 72)
-        except Exception: continue
-        for c in CIRC_SET:
-            im = Image.new('L', (110, 110), 255); ImageDraw.Draw(im).text((10, 0), c, font=ft, fill=0)
-            a = np.array(im); ys, xs = np.where(a < 128)
-            if not len(xs): continue
-            _TPL.setdefault(c, []).append(_norm_glyph(a[ys.min():ys.max() + 1, xs.min():xs.max() + 1]))
+        for size in (40, 64):
+            try: ft = ImageFont.truetype(f, size)
+            except Exception: continue
+            for c in CIRC_SET:
+                im = Image.new('L', (size * 2, size * 2), 255); ImageDraw.Draw(im).text((size // 3, size // 4), c, font=ft, fill=0)
+                a = np.array(im); inner = ring_inside(a)
+                v = _shape(inner) if inner is not None else None
+                if v is not None: _TPL.setdefault(c, []).append(v)
     return _TPL
 
 
+JAMO = 'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ'
+SYL = '가나다라마바사아자차카타파하'
+
+
+def _circ_map(t):
+    if t in '123456789': return '①②③④⑤⑥⑦⑧⑨'[int(t) - 1]
+    if t in JAMO: return chr(0x3260 + JAMO.index(t))
+    if t in SYL: return chr(0x326E + SYL.index(t))
+    if t.lower() in 'abcdefghij': return chr(0x24D0 + 'abcdefghij'.index(t.lower()))
+    return None
+
+
+def _circ_char(inner, ref_ctx):
+    """circled character from the ring-free inside, by shape against the rendered templates.
+    Context breaks near-ties: right after a choice number or before a particle it is a reference mark
+    (㉠ ⓐ), otherwise a choice number"""
+    T = circ_templates(); v = _shape(inner)
+    if not T or v is None: return None
+    sc = sorted(((max(float((v * t).sum()) for t in ts), c) for c, ts in T.items()), reverse=True)
+    (s1, c1) = sc[0]
+    if s1 < 0.45: return None
+    if ref_ctx and c1 in '①②③④⑤⑥⑦⑧⑨':
+        alt = next(((s, c) for s, c in sc[1:] if c not in '①②③④⑤⑥⑦⑧⑨'), None)
+        if alt and alt[0] > s1 - 0.08: c1 = alt[1]
+    elif not ref_ctx and c1 not in '①②③④⑤⑥⑦⑧⑨':
+        alt = next(((s, c) for s, c in sc[1:] if c in '①②③④⑤⑥⑦⑧⑨'), None)
+        if alt and alt[0] > s1 - 0.03: c1 = alt[1]
+    return c1
+
+
 def circled_marks(band, ch):
-    """circled characters the recogniser misreads or drops (㉠ -> ②/ㄴ, ⓐ -> @/©, ① lost): every round
-    outline with a hole and something inside, at text size, is classified against rendered templates and
-    replaces whatever was read at that spot"""
-    T = circ_templates()
-    if not T: return ch
+    """circled characters the recogniser misreads or drops (㉣ -> ②, ⓐ -> @/©, ① lost): every round outline
+    with a hole and something inside, at text size; the inside (ring removed) is read on its own and the
+    circled character replaces whatever was read at that spot"""
+    if not circ_templates(): return ch
     ink = (band < 140).astype(np.uint8)
     rows = ink.sum(1)
     if rows.max() < 3: return ch
     on = np.where(rows >= 0.15 * rows.max())[0]; xh = on[-1] - on[0] + 1
-    cs, hier = cv2.findContours(ink, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    cs, hier = cv2.findContours(ink, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
     if hier is None: return ch
     for k, c in enumerate(cs):
         if hier[0][k][3] != -1 or hier[0][k][2] == -1: continue           # outer contour with a hole
         x, y, w, hh = cv2.boundingRect(c)
-        if not (0.6 * xh <= hh <= 1.3 * xh and 0.8 <= w / max(1, hh) <= 1.25): continue
+        if not (0.6 * xh <= hh <= 1.3 * xh and 0.8 <= w / max(1, hh) <= 1.25 and hh >= 12): continue
         area = cv2.contourArea(c); per = cv2.arcLength(c, True)
         if 4 * np.pi * area / max(1, per * per) < 0.72: continue
-        core = ink[y + int(0.25 * hh):y + int(0.75 * hh), x + int(0.25 * w):x + int(0.75 * w)]
-        if not core.size or core.mean() < 0.08: continue                  # empty ring: ㅇ, o, 0, O
-        g = _norm_glyph(band[y:y + hh, x:x + w])
-        sc = sorted(((max(float((g * t).sum()) for t in ts), cc) for cc, ts in T.items()), reverse=True)
-        (s1, best), (s2, _) = sc[0], sc[1]
-        if s1 < 0.55 or s1 - s2 < 0.03: continue
+        kids = []; j = hier[0][k][2]
+        while j != -1: kids.append(j); j = hier[0][j][0]
+        hole = max(kids, key=lambda j_: cv2.contourArea(cs[j_]))
+        if cv2.contourArea(cs[hole]) < 0.3 * area: continue                # a thick blob, not a ring
+        m = np.zeros(band.shape, np.uint8); cv2.drawContours(m, [cs[hole]], -1, 1, -1)
+        m = cv2.erode(m, np.ones((3, 3), np.uint8))
+        inner = np.where(m > 0, band, 255).astype(np.uint8)[y:y + hh, x:x + w]
+        inner = cv2.resize(inner, None, fx=64 / hh, fy=64 / hh, interpolation=cv2.INTER_CUBIC)
+        if (inner < 140).mean() < 0.04: continue                           # empty ring: ㅇ, o, 0, O
         lo, hi = x - 0.15 * w, x + 1.15 * w
+        before = [q for q in ch if q[0] < lo and q[1].strip()]; after = [q for q in ch if q[0] > hi and q[1].strip()]
+        ref_ctx = bool(before and before[-1][1] in '①②③④⑤⑥⑦⑧⑨' and before[-1][0] > lo - 2 * w) or \
+            bool(after and after[0][1] in '은는이가을를의에과와도로만' and after[0][0] < hi + w)
+        best = _circ_char(inner, ref_ctx)
+        if not best: continue
         ch = [q for q in ch if not (lo <= q[0] <= hi and q[1].strip())] + [(x + w / 2, best, 0.9)]
     return sorted(ch, key=lambda q: q[0])
 
@@ -301,7 +359,8 @@ def punct_marks(band, ch):
     and CTC merges '......' into one or two dots): small dark blobs sitting on the text baseline, alone in
     their columns, with no punctuation read next to them, are put back (a run of them as that many dots)"""
     h, w = band.shape
-    ink = (band < 140).astype(np.uint8)
+    thr = int(np.clip(float(np.percentile(band, 1.5)) + 95, 140, 185))   # light print: punctuation is faint too
+    ink = (band < thr).astype(np.uint8)
     rows = ink.sum(1)
     if rows.max() < 3: return ch
     on = np.where(rows >= 0.15 * rows.max())[0]
@@ -381,8 +440,11 @@ def strip_tails(t):
 
 def pp_respace(chars, band):
     """word spacing from the print: blank-column run between neighbouring character centres
-    (CTC positions) compared with the line's normal letter gap"""
-    ink = (band < 140).any(0)
+    (CTC positions) compared with the line's normal letter gap.  Underlines and box rules run through the
+    gaps between words, so long horizontal strokes are taken out first"""
+    b = (band < 140).astype(np.uint8)
+    rule = cv2.morphologyEx(b, cv2.MORPH_OPEN, np.ones((1, max(8, int(1.2 * band.shape[0]))), np.uint8))
+    ink = (b & ~cv2.dilate(rule, np.ones((3, 1), np.uint8)).astype(bool)).any(0)
     blanks = []
     for a, b in zip(chars, chars[1:]):
         lo, hi = int(round(a[0])), int(round(b[0]))

@@ -45,3 +45,19 @@ def recognise(gray_band, height=48):
     text = ''.join(ch for _, ch, _ in out)
     mc = float(np.mean([c for *_, c in out])) if out else 0.0
     return text, mc, out
+
+
+def candidates(gray_band, k=6, height=48):
+    """single-glyph image -> [(char, prob)] best first, from the most confident CTC step"""
+    s = _load()
+    h, w = gray_band.shape[:2]
+    if h < 4 or w < 4: return []
+    nw = max(16, int(round(w * height / h)))
+    img = cv2.resize(gray_band, (nw, height), interpolation=cv2.INTER_CUBIC)
+    img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR).astype(np.float32) / 255.0
+    x = ((img - 0.5) / 0.5).transpose(2, 0, 1)[None]
+    prob = s['sess'].run(None, {s['sess'].get_inputs()[0].name: x})[0][0]
+    nb = 1 - prob[:, 0]                                  # chance that this step is a character, not blank
+    t = int(nb.argmax()); p = prob[t].copy(); p[0] = 0
+    idx = np.argsort(-p)[:k]
+    return [(s['chars'][i] if i < len(s['chars']) else '', float(p[i])) for i in idx]

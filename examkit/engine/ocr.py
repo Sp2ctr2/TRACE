@@ -198,12 +198,31 @@ ENGINE = os.environ.get('OCR_ENGINE', 'auto')        # auto: PP-OCR when install
 JUNK = set('×xXoO0/\\|>~^`_=+*ㅣㅇ')                 # pencil marks (not punctuation)
 
 
+def drop_edge_fragments(b):
+    """descenders of the line above / ascenders of the line below cut into the band: ink components that
+    touch the top or bottom edge and stay in the outer third are not part of this line"""
+    h = b.shape[0]
+    if h < 12: return b
+    ink = (b < 160).astype(np.uint8)
+    nc, lab, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    out = b
+    for i in range(1, nc):
+        x, y, w, hh, a = st[i]
+        top = y == 0 and y + hh <= h * 0.34
+        bot = y + hh >= h and y >= h * 0.66
+        if top or bot:
+            if out is b: out = b.copy()
+            out[lab == i] = 255
+    return out
+
+
 def pp_lines(bands):
     """PP-OCRv5 per band: text + per-character x/confidence; isolated stray marks at the line ends
     (pencil ticks, X, O, slashes) are cut off where a gap is much wider than the line's normal gaps"""
     import ppocr
     res = []
     for b in bands:
+        b = drop_edge_fragments(b)
         cols = np.where((b < 140).sum(0) > 0)[0]
         if len(cols):                                   # recognise only the inked extent (wide blanks confuse CTC)
             b = b[:, max(0, cols[0] - 12):cols[-1] + 13]
@@ -518,7 +537,7 @@ POINTS_TAIL = re.compile(r'\s*(?:[\[(（]\s*\d\s*(?:점|정|접|4|2)?\s*[\])）1
 def clean_tokens(t):
     """stray marks at the line start, Latin garbage inside Korean lines (-> □ for the reviewer)"""
     tok = t.split()
-    keep_start = re.compile(r'^(\d{1,2}\.|[①②③④⑤㉠-㉤ⓐ-ⓔ]|\(|\[|[가-힣A-Za-z0-9“‘"\'「『<〈*※→-])')
+    keep_start = re.compile(r'^(\d{1,2}\.|[①②③④⑤㉠-㉤ⓐ-ⓔㄱ-ㅎ]|\(|\[|[가-힣A-Za-z0-9“‘"\'「『<〈*※→-])')
     while tok and not keep_start.match(tok[0]) and len(tok[0]) <= 3: tok.pop(0)
     hangul = sum('가' <= c <= '힣' for c in t)
     latin = sum(c.isascii() and c.isalpha() for c in t)
@@ -545,7 +564,7 @@ def fix_line(t, state):
     m = re.match(r'^([①②③④⑤])\s*(.*)$', t)
     if m:                                           # read correctly: trust it, keep the counter in step
         state['c'] = min(CIRC.index(m.group(1)) + 1, 4); return f'{m.group(1)} {m.group(2)}'
-    m = re.match(r'^(\ue200|[@©®Ⓒⓒ0O]{1,2}|\(?[1-5]\))\s*(.*)$', t)
+    m = re.match(r'^(\ue200|[@©®Ⓒⓒ0O]{1,2})\s*(.*)$', t)
     if m and state.get('choices', True):            # circle seen but digit unreadable: next in sequence
         i = state['c']; state['c'] = min(i + 1, 4)
         return f'{CIRC[i]} {m.group(2)}'
@@ -579,7 +598,8 @@ def fill(n):
             pm = re.search(r'[\[(]\s*(\d)\s*(?:점|정|접)\s*[\])]?\s*$|(\d)\s*점\s*[\]1l]?\s*$', t)
             if pm: tail = tail.replace('»[?점]', f'»[{pm.group(1) or pm.group(2)}점]')
             t = POINTS_TAIL.sub('', t)
-        txt = fix_line(t, state) if t.strip() else '«OCR 실패 — 직접 입력»'
+        txt = fix_line(t, state) if t.strip() else ''
+        if not txt.strip(): txt = '«OCR 실패 — 직접 입력»'
         if t.strip() and conf < LOWCONF: txt = f'«OCR? {txt}»'          # unreliable line: QA fails until retyped
         out.append(l[:m.start()] + txt + tail); touched.add(blk[0]); filled += 1
     out = [(l + ' ocr=1') if l.startswith('#') and l[1:].split()[0] in touched and 'ocr=1' not in l else l for l in out]

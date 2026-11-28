@@ -62,7 +62,8 @@ def clean_ink(n):
     nc, lab, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
     mn = np.full(nc, 255.0); 
     np.minimum.at(mn, lab.ravel(), g.ravel().astype(float))
-    drop = mn > INK                                   # whole stroke never gets as dark as print
+    area = np.bincount(lab.ravel(), minlength=nc)
+    drop = (mn > INK) & (area > 60)                   # light stroke of pencil size (tiny print like '.' is kept)
     if col is not None and col.shape[:2] == g.shape:
         hsv = cv2.cvtColor(col, cv2.COLOR_BGR2HSV); s_ = hsv[..., 1].astype(float)
         cnt = np.bincount(lab.ravel(), minlength=nc).astype(float)
@@ -140,7 +141,7 @@ def ocr_strips(n, reqs, psm='6', scale=None):
         if RESPACE and ws and sum('가' <= ch <= '힣' for ch in text) > 0.5 * len(text.replace(' ', '')):
             text = respace(ws, prof[offs[i][0]:offs[i][1]]) or text
         if circled_at_start(bands[i]) and not re.match(r'^\s*([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
-            text = '\u2460' + ' ' + re.sub(r'^\s*(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)   # misread circle -> placeholder ①, renumbered in fix_line
+            text = '\ue200' + ' ' + re.sub(r'^\s*(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)   # misread circle -> placeholder ①, renumbered in fix_line
         res.append(text); CONF.append(best[0])
     return res
 
@@ -164,7 +165,8 @@ def circled_at_start(band):
         area = cv2.contourArea(c); per = cv2.arcLength(c, True)
         circ = 4 * np.pi * area / max(1, per * per)
         has_hole = hier[0][k][2] != -1
-        if circ > 0.72 and has_hole: return True
+        core = sub[y + int(0.28 * hh):y + int(0.72 * hh), x + int(0.28 * w):x + int(0.72 * w)]
+        if circ > 0.72 and has_hole and core.size and core.mean() > 0.12: return True   # a digit inside (not ㅇ / o)
     return False
 
 
@@ -224,7 +226,7 @@ def pp_lines(bands):
             text = pp_respace([q for q in ch if q[1].strip() and vis[0][0] <= q[0] <= vis[-1][0]], b) or text
         text = strip_tails(text)
         if circled_at_start(b) and not re.match(r'^([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
-            text = '\u2460 ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
+            text = '\ue200 ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
         res.append(text); CONF.append(conf * 100)
     return res
 
@@ -235,6 +237,7 @@ DECOR = re.compile(r'\s*[\[(]?\s*(뒷\s*면|다음\s*장|다음\s*쪽|뒤\s*쪽|
 def strip_tails(t):
     """page decorations ([뒷면 계속] …) and pencil junk after the end of a sentence, junk before the text"""
     t = DECOR.sub('', t)
+    t = re.sub(r'([.?!])\s*[^\w가-힣\s"”’」』)\]]{1,3}$|([.?!])\s*[A-Za-z×]{1,2}[.,]?$', lambda m_: m_.group(1) or m_.group(2), t)  # '.C' '.×.' marks
     # after sentence-final punctuation: a short tail without real words is a mark ("/ k", "N", "X()", "0 / 1")
     m = re.match(r'^(.*[.?!"”’」』\])])(\s+\S.{0,5})$', t)
     if m and not re.search(r'[가-힣]{2}|[A-Za-z]{3}', m.group(2)): t = m.group(1)
@@ -317,8 +320,11 @@ def fix_line(t, state):
     t = re.sub(r'\s+([,.?!])', r'\1', t)
     m = re.match(r'^(\d{1,2})\s*\.\s*(.*)$', t)
     if m: state['c'] = 0; return f'{m.group(1)}. {m.group(2)}'
-    m = re.match(r'^([@©®Ⓒⓒ0O①②③④⑤]{1,2}|\(?[1-5]\))\s*(.*)$', t)
-    if m and state.get('choices', True):
+    m = re.match(r'^([①②③④⑤])\s*(.*)$', t)
+    if m:                                           # read correctly: trust it, keep the counter in step
+        state['c'] = min(CIRC.index(m.group(1)) + 1, 4); return f'{m.group(1)} {m.group(2)}'
+    m = re.match(r'^(\ue200|[@©®Ⓒⓒ0O]{1,2}|\(?[1-5]\))\s*(.*)$', t)
+    if m and state.get('choices', True):            # circle seen but digit unreadable: next in sequence
         i = state['c']; state['c'] = min(i + 1, 4)
         return f'{CIRC[i]} {m.group(2)}'
     return t

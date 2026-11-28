@@ -42,7 +42,7 @@ def run(pages):
         texts = ocr.ocr_strips(n, reqs)
         state = {'c': 0}; prev_blk = None
         for k, t in zip(keys, texts):
-            blk = k.rsplit('.', 1)[0]
+            blk = k.rsplit('.', 1)[0] if '.' in k.split(':')[1] else re.sub(r'\d+$', '', k)
             if blk != prev_blk: state = {'c': 0}; prev_blk = blk
             truth = norm(bx[k]['text'])
             if not truth: continue

@@ -9,7 +9,7 @@ const fs = require('fs'), path = require('path'), os = require('os');
 const KIT = path.dirname(__dirname);
 const pw = require('./pw.js');
 const EK = path.join(KIT, 'ek');
-const ek = (args, opts) => process.platform === 'win32' ? ['bash', [EK.split(path.sep).join('/'), ...args], opts] : [EK, args, opts];
+const ek = (args, opts) => process.platform === 'win32' ? [process.env.EK_BASH || 'bash', [EK.split(path.sep).join('/'), ...args], opts] : [EK, args, opts];
 const want = process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'firefox', 'webkit'];
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'examkit_uitest_'));
 const port = 8800 + Math.floor(Math.random() * 100);

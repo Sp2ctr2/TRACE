@@ -131,10 +131,10 @@ def run_job(name, step, extra):
     if step == 'rewarp':                                   # one page: straighten again (+ dewarp unless flat scan)
         n = str(int(extra[0])); k_, d_ = ek_cmd()[-1].replace(os.sep, '/'), d.replace(os.sep, '/')
         dw = '' if geom_of(d).get('anchor') == 'scan' else f' && "{k_}" dewarp "{d_}" {n}'
-        cmd = ['bash', '-c', f'"{k_}" warp "{d_}" {n}{dw}']
+        cmd = [ek_cmd()[0] if os.name == 'nt' else 'bash', '-c', f'"{k_}" warp "{d_}" {n}{dw}']
     f = open(log, 'w')
     proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=d)
-    job = dict(id=jid, exam=name, step=step, cmd=' '.join(os.path.basename(c) if c.endswith('ek') else c for c in cmd if c != 'bash'),
+    job = dict(id=jid, exam=name, step=step, cmd=' '.join(os.path.basename(c) if c.endswith('ek') else c for c in cmd if not c.lower().endswith(('bash', 'bash.exe'))),
                log=log, start=time.time(), end=None, code=None, proc=proc)
     with JLOCK: JOBS[jid] = job
 

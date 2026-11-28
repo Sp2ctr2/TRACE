@@ -31,6 +31,7 @@ ENG="$KIT/engine"
 PY=python3; command -v python3 >/dev/null 2>&1 && python3 -c "" >/dev/null 2>&1 || PY=python
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) PSEP=";";; *) PSEP=":";; esac
 export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
+[ -n "$EK_BASH" ] || export EK_BASH="$(cygpath -w "$BASH" 2>/dev/null || echo "$BASH")"   # Git Bash, not the WSL bash.exe
 copy_new() { "$PY" -c "import shutil,sys,os
 for r,ds,fs in os.walk(sys.argv[1]):
     t=os.path.join(sys.argv[2],os.path.relpath(r,sys.argv[1])); os.makedirs(t,exist_ok=True)

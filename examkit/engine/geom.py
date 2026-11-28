@@ -66,7 +66,18 @@ CONTENT = tuple(PROFILE.get('content') or ((BORDER or {}).get('rect') or SF))   
 def ek_cmd(*args):
     """argv that runs the ek bash script (via bash on Windows, where scripts are not executable)"""
     ek = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ek')
-    return (['bash', ek.replace(os.sep, '/')] if os.name == 'nt' else [ek]) + [str(a) for a in args]
+    return ([win_bash(), ek.replace(os.sep, '/')] if os.name == 'nt' else [ek]) + [str(a) for a in args]
+
+
+def win_bash():
+    """Git Bash on Windows (System32\\bash.exe is the WSL launcher and cannot run ek)"""
+    import shutil
+    pf = [os.environ.get(v) for v in ('ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)', 'LOCALAPPDATA')]
+    cands = [os.environ.get('EK_BASH')] + [os.path.join(p, *s) for p in pf if p for s in
+             (('Git', 'bin', 'bash.exe'), ('Git', 'usr', 'bin', 'bash.exe'), ('Programs', 'Git', 'bin', 'bash.exe'))] + [shutil.which('bash')]
+    for c in cands:
+        if c and os.path.exists(c) and 'system32' not in c.lower(): return c
+    return 'bash'
 
 
 def Y(y): return Y0 + (y - Y0) * K

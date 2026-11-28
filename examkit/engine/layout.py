@@ -495,7 +495,8 @@ def analyse(n):
     import figures
     lines = cv2.dilate(h | v, np.ones((5, 5), np.uint8))
     try:
-        figs = figures.find(o, lines, Hall, V, cols, ytop, FRAME[3] - 10)
+        figs = figures.find(o, lines, Hall, V, cols, ytop, FRAME[3] - 10,
+                            boxes=[(B['x0'], B['y0'], B['x1'], B['y1']) for R in allrects for B in R if B['bogi'] and B['y1'] - B['y0'] > 150])
     except Exception as e:
         print('figures:', e); figs = []
     figs = [f for f in figs if not (hdr and f[1] < hdr[1])]

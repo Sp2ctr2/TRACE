@@ -271,8 +271,8 @@ class Render:
         pno = '<span class="rf-pno"></span>'; tot = '<span class="rf-ptot"></span>'
         if S == 'suneung':
             sj = (subj + ' 영역') if subj and not subj.endswith('영역') and len(subj) <= 6 else (subj or title)
-            typ = m.get('type') or (f'{m["grade"]}학년' if m.get('grade') else '')
-            per = m.get('period')
+            typ = m.get('type') or m.get('form') or (f'{m["grade"]}학년' if m.get('grade') else '')
+            per = m.get('period') or ''.join(re.findall(r'\d+', str(m.get('session') or '')))
             cap = f'<span class="sn-cap">제 {E(str(per))} 교시</span>' if per else ''
             t1 = (f'<div class="sn-h sn-h1"><div class="sn-top"><span class="sn-exam">{E(title)}{" 문제지" if title and "문제" not in title else ""}</span>'
                   f'<span class="sn-pn r">{pno}</span></div><div class="sn-mid">{cap}<span class="sn-subj">{E(sj)}</span>'

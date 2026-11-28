@@ -70,7 +70,6 @@ class _Page:
 
 
 def _recorder(pg, G, CFG, W):
-    E = pg.els
 
     def frame(n=None, total=None, divider_top=None, cont=None, divx=None, cont_y=None, divider=True, footer=True, **k):
         pg.divx = divx; pg.divider_top = divider_top; return ''
@@ -120,10 +119,19 @@ def _recorder(pg, G, CFG, W):
         pg.texts.append(path); return ''
 
     def stub(*a, **k): return ''
+
+    def _fur(on):
+        pg.fur = bool(on); return ''
+
+    class _E(list):                                  # elements recorded while in the furniture go to pg.furn
+        def append(self, e):
+            if getattr(pg, 'fur', False): pg.furn.append(e)
+            else: list.append(self, e)
+    pg.els = E = _E(); pg.furn = []
     import geom as _G
     ns = dict(frame=frame, header=header, rect=rect, hline=hline, vline=vline, mask=mask, img=img, blank=blank, label=label,
               rlabel=rlabel, textline=textline, rtext=rtext, grid=grid, bogi=bogi, place_all=place_all, inline=lambda s: s,
-              place=stub, page_html=stub, _deco=stub, W=W, CFG=CFG, K=G.K, Y=G.Y, PW=G.PW, PROFILE=G.PROFILE, G=_G, H=H, re=re,
+              place=stub, page_html=stub, _deco=stub, _fur=_fur, W=W, CFG=CFG, K=G.K, Y=G.Y, PW=G.PW, PROFILE=G.PROFILE, G=_G, H=H, re=re,
               json=json, os=os, CIR='①②③④⑤', FS=32 / 30, BOXPAD=12, RECTS=[], META={}, ROLE={})
     return ns
 
@@ -140,6 +148,17 @@ def _record(n, W, G, CFG, warn):
     pg = _Page(n)
     ns = _recorder(pg, G, CFG, W)
     code = re.sub(r'^\s*from\s+build\s+import\s+\*\s*$', '', src, flags=re.M)
+    # page furniture (running header, page number, page box, copyright line: engine/pdftext.py writes it under a
+    # '# page furniture' comment): recorded as furniture, never content
+    out, fur = [], False
+    for ln in code.split('\n'):
+        st = ln.strip()
+        if st.startswith('#') and 'page furniture' in st:
+            fur = True; out.append(re.sub(r'#.*', '_fur(1)', ln)); continue
+        if fur and st.startswith('#'):
+            fur = False; out.append(re.sub(r'#.*', '_fur(0)', ln)); continue
+        out.append(ln)
+    code = '\n'.join(out)
     ns.update(__name__=f'p{n}', __file__=path)
     try:
         exec(compile(code, path, 'exec'), ns)
@@ -308,9 +327,20 @@ def _choice_cells(t):
     return None
 
 
+def _orphan(t):
+    """drop a markup token left open at the start once '**1.**' / '**①**' lost its number"""
+    t = t.lstrip()
+    for mk in ('**', '__', '//', '~~', '##'):
+        if t.startswith(mk) and t.count(mk) % 2 == 1: return t[len(mk):].lstrip()
+    return t
+
+
 def _points(t):
-    """'stem»[3점]' -> (stem, 3 | None, '[3점]')"""
-    if '»' not in t: return t, None, ''
+    """'stem»[3점]' or 'stem [3점]' -> (stem, 3 | None, '[3점]')"""
+    if '»' not in t:
+        m = re.search(r'\s*(\[\s*(?:총\s*)?\d+(?:\.\d+)?\s*점\s*\])\s*$', t)
+        if not m: return t, None, ''
+        t = t[:m.start()] + '»' + m.group(1)
     a, b = t.split('»', 1); b = b.strip()
     m = re.search(r'(\d+(?:\.\d+)?)\s*점', b)
     v = float(m.group(1)) if m else None
@@ -356,6 +386,8 @@ class Reader:
     def run(self):
         pages = self.pages()
         self.joiner = Joiner([l['text'] for pg in pages for l in pg.lines])
+        sz = sorted(l['size'] for pg in pages for l in pg.lines)
+        self.base = sz[len(sz) // 2] if sz else 30.0            # body size: other sizes are relative to it
         stream = []; head_txt = []
         for pg in pages:
             s, h = self.page_stream(pg)
@@ -404,7 +436,7 @@ class Reader:
         bounds = G.col_bounds(dl)
         colw = (bounds[-1] - bounds[0]) / max(1, len(bounds) - 1)
         htop = pg.divider_top if pg.divider_top is not None else (400 if pg.header else 0)
-        head_txt = list(pg.header or ())
+        head_txt = list(pg.header or ()) + [e['text'] for e in getattr(pg, 'furn', []) if e.get('t') == 'label']
 
         def col_of(x0, x1):
             if x1 - x0 > 1.45 * colw and len(bounds) > 2: return 0
@@ -424,7 +456,7 @@ class Reader:
                 e = dict(e, box=(x0, e['y'], x1, e['y']))
             b = e['box']
             if b[3] <= htop and e['t'] in ('rect', 'hline', 'vline', 'grid'): continue
-            if e['t'] == 'rect' and not e.get('track', True): continue
+            if e['t'] == 'rect' and not e.get('track', True) and e.get('fill'): continue     # shading, not a box
             e = dict(e, col=col_of(b[0], b[2]), n=pg.n)
             els.append(e)
         # tables drawn from a rect + rules (a table built by hand in p{n}.py)
@@ -602,12 +634,15 @@ class Reader:
                     out.append(dict(kind='box', title=self.bogi_title(m) if m['t'] == 'bogi' else None, mode=mo, paras=ps))
                 cur = None; prev = None; continue
             t = m['text'].strip(); lead = _lead(t)
-            size = round(m['size'] / 30, 2)
+            size = round(m['size'] / self.base, 2)
             ind = (m['l'] - base) > 14 and not m.get('label')
             if ' ¦ ' in t and not _choice_cells(t):
                 out.append(dict(kind='tab', cells=[c.strip() for c in t.split(' ¦ ')], text='', size=size)); cur = None; prev = m; continue
             spk = _SPK.match(lead) if mode == 'speaker' else None
             item = bool(_ITEM.match(lead))
+            if item and mode == 'prose' and not ind and prev is not None and prev['kind'] == 'j' \
+                    and not re.match(r'^(?:\d+[.)]|[①-⑩]|[ㄱ-ㅎ]\s*[.)]|[•·▪◦※\-–])', lead):
+                item = False                                # '㉢ …', '(A) …' running on inside a paragraph
             if mode == 'speaker':
                 new = cur is None or bool(spk) or item or (lead[:1] in '[(' and not ind) or m.get('label') or cur.get('kind') == 'foot'
             else:
@@ -777,7 +812,7 @@ class Reader:
                 if (ms or ms2) and not a.get('label'):
                     if ms: num, body = ms.group(1), lead[ms.end():]
                     else: num, body = (ms2.group(1) or ms2.group(3)) + ' ' + (ms2.group(2) or ms2.group(4)), lead[ms2.end():]
-                    new_q(a, num, body); prev = a; continue
+                    new_q(a, num, _orphan(body)); prev = a; continue
                 ctab = self.choice_table_line(t)
                 nxt = CIRC[len(q['choices'])] if q is not None and q['choices'] and len(q['choices']) < 10 else '①'
                 ok = lambda c: _lead(c)[:1] in (nxt, CIRC[min(9, CIRC.index(nxt) + 1)]) or (q is not None and q['choices'] and _lead(c)[:1] in CIRC[:5])
@@ -853,7 +888,7 @@ class Reader:
     def choice(self, t):
         t = t.strip(); lead = _lead(t)
         pre = t[:len(t) - len(lead)]
-        return dict(n=lead[0], text=(pre + lead[1:].lstrip()).strip())
+        return dict(n=lead[0], text=_orphan(pre + lead[1:].lstrip()).strip())
 
     @staticmethod
     def choice_table_line(t):

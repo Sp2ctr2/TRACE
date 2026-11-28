@@ -185,14 +185,22 @@ async def _read_pending():
         for k in list(_ekweb.CACHE)[:3000]: del _ekweb.CACHE[k]
 
 
-async def model_step(script, args, d, log, env=None):
-    """run a step that may read text with the OCR model until every line it asks for has been read"""
+async def model_step(script, args, d, log, env=None, only=None):
+    """run a step that may read text with the OCR model until every line it asks for has been read.
+    only: the files the step writes (then nothing else is put back between rounds: e.g. pages the teacher
+    edits meanwhile)"""
     out = ''; T0 = time.time()
     for rnd in range(6):
-        snap = _snapshot(d); _ekweb.PENDING.clear()
+        snap = _snapshot(d) if only is None else {p: (open(p, 'rb').read() if os.path.exists(p) else None) for p in only}
+        _ekweb.PENDING.clear()
         rc, out = inproc(script, args, d, env=env)
         if not _ekweb.PENDING: break
-        _restore(d, snap)
+        if only is None: _restore(d, snap)
+        else:
+            for p, b in snap.items():
+                if b is None:
+                    if os.path.exists(p): os.remove(p)
+                else: open(p, 'wb').write(b)
         n = len(_ekweb.PENDING); t0 = time.time()
         await _read_pending()
         log.write(f'(글자 인식: {n}줄, {time.time() - t0:.1f}s)\n'); log.flush()
@@ -395,8 +403,10 @@ async def auto(d, log, args, job):
     if lay:
         if await model_step('layout.py', lay, d, log): return 1
         await tick(job)
-    if any('«row' in open(p, encoding='utf-8').read() for p in glob.glob(d + '/c/p*.txt')):
-        await model_step('ocr.py', (), d, log); await tick(job)
+    # text page by page: each page can be reviewed as soon as its draft is there (the next ones go on)
+    for n in [k for k in _scan_pages(d) if os.path.exists(d + f'/c/p{k}.txt') and '«row' in open(d + f'/c/p{k}.txt', encoding='utf-8').read()]:
+        await model_step('ocr.py', [n], d, log, only=[d + f'/c/p{n}.txt'])
+        log.write(f'글자 인식 완료: {n}쪽\n'); log.flush(); await tick(job)
     rc, out = inproc('tidy.py', (), d)
     ls = out.rstrip('\n').split('\n'); log.write((ls[-1] if ls else '') + '\n')
     left = _placeholders(d)

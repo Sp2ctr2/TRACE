@@ -65,6 +65,9 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
 | `a4-2col-frame` | A4 2단, 인쇄된 외곽 테두리 기준 펴기 |
 | `b4-2col-frame` | B4 2단 테두리형 일반 양식 |
 | `scan-a4` | 이미 평평한 스캔본/PDF — 기울기만 보정 |
+| `scan-a4-1col` | 이미 평평한 스캔본/PDF, A4 1단 |
+| `letter-1col` / `letter-2col` | US Letter 1단 / 2단 (미국식 시험지) |
+| `scan-letter` | 이미 평평한 스캔본/PDF, US Letter 1단 |
 | `b4-3col-frame` | B4 3단 테두리형 |
 | `cnu-b4` | 조선대학교부속중학교 정기시험 (B4, 하단 저작권 문구·`전체-쪽`·학교명·확인란) |
 

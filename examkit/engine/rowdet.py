@@ -46,7 +46,7 @@ def prefetch(ns):
     ex=ThreadPoolExecutor(min(len(ns),par.workers()))
     for n in ns: _fut[n]=ex.submit(_ink,n)
     ex.shutdown(wait=False)
-def rows(n,x0,x1,y0,y1,thr=6,minh=11):
+def rows(n,x0,x1,y0,y1,thr=6,minh=11,split=False):
     t=apply_masks(ink(n).copy(),n)[:,x0:x1]
     p=np.convolve(t.sum(1).astype(float),np.ones(5)/5,'same')
     out=[];inr=False
@@ -69,7 +69,29 @@ def rows(n,x0,x1,y0,y1,thr=6,minh=11):
         while len(segs)>1 and segs[-1][1]-segs[-1][0]<14 and segs[-1][0]-segs[-2][1]>22: segs.pop()
         rr=segs[-1][1]
         res.append(dict(y=(a+c)/2,top=a,bot=c,l=int(l+x0),r=int(rr+x0)))
-    return merge_split(res)
+    return merge_split(split_tall(res,t,x0,p) if split else res)
+
+def split_tall(res,t,x0,p):
+    """a row much taller than the line height holds several lines that touch (text beside a picture, lines
+    of two columns read as one): cut it at clear blank minima of the projection"""
+    if len(res)<3: return res
+    hs=[r['bot']-r['top'] for r in res]; med=float(np.median(hs))
+    out=[]
+    for r in res:
+        a,c=r['top'],r['bot']
+        if c-a<1.75*med: out.append(r); continue
+        seg=p[a:c]; mx=float(seg.max()) or 1.0; cuts=[]; lo=int(0.55*med)
+        y=a+lo
+        while y<c-lo:
+            w=p[y-3:y+4]
+            if p[y]<=0.12*mx and p[y]==w.min() and (not cuts or y-cuts[-1]>=0.7*med): cuts.append(y); y+=int(0.6*med)
+            else: y+=1
+        if not cuts: out.append(r); continue
+        for s_,e_ in zip([a]+cuts,cuts+[c]):
+            sub=t[s_:e_]; cs=np.where(sub.sum(0)>1)[0]
+            if e_-s_<0.45*med or not len(cs): continue
+            out.append(dict(y=(s_+e_)/2,top=s_,bot=e_,l=int(cs[0]+x0),r=int(cs[-1]+x0)))
+    return out
 
 def merge_split(res):
     """re-join a line that a tall formula split in two (numerator / denominator halves):

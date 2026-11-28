@@ -144,7 +144,7 @@ def analyse(n):
     for ci, (x0, x1) in enumerate(cols):
         bx = boxes(v, h, x0 - 10, x1 + 10, divx)
         loose = [q for q in boxes(v, h, x0 - 10, x1 + 10, divx, strict=False) if not any(abs(q['y0'] - k['y0']) < 15 and abs(q['x0'] - k['x0']) < 15 for k in bx)]
-        rs = rows(n, x0, x1, FRAME[1] + 10, FRAME[3] - 12)
+        rs = rows(n, x0, x1, FRAME[1] + 10, FRAME[3] - 12, split=True)     # drafts: merged lines split
         # header area on page 1: skip rows above divider top
         if n == 1: rs = [r for r in rs if r['y'] > dtop + 5]
         blocks = []

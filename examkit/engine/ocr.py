@@ -82,7 +82,7 @@ def ocr_strips(n, reqs, psm='6', scale=None):
     sc = scale or SCALE
     bands, W = [], 0
     for x0, x1, y in reqs:
-        rr = [r for r in rows(n, max(0, x0 - 4), x1 + 4, max(0, y - 40), y + 40) if abs(r['y'] - y) < 18]
+        rr = [r for r in rows(n, max(0, x0 - 4), x1 + 4, max(0, y - 40), y + 40, split=True) if abs(r["y"] - y) < 18]
         top, bot = (rr[0]['top'] - 6, rr[0]['bot'] + 6) if rr else (y - STRIP_H // 2, y + STRIP_H // 2)
         top, bot = max(0, top), min(g.shape[0], max(bot, top + 20))
         b = g[top:bot, max(0, x0 - 6):x1 + 6]
@@ -228,6 +228,11 @@ def pp_lines(bands):
             b = b[:, max(0, cols[0] - 12):cols[-1] + 13]
         pad = cv2.copyMakeBorder(b, 6, 6, 10, 10, cv2.BORDER_CONSTANT, value=255)
         text, conf, ch = ppocr.recognise(pad)
+        lat = sum(c.isascii() and c.isalpha() for c in text); han = sum('가' <= c <= '힣' for c in text)
+        if STRETCH > 1 and lat >= 6 and lat > 2 * han:      # Latin line: CTC merges doubled letters (tell -> tel)
+            p2 = cv2.resize(pad, None, fx=STRETCH, fy=1, interpolation=cv2.INTER_CUBIC)
+            t2, c2, ch2 = ppocr.recognise(p2)
+            if t2.strip(): text, conf, ch = t2, c2, [(x / STRETCH, c_, p_) for x, c_, p_ in ch2]
         ch = [(x - 10, c, p) for x, c, p in ch]
         if CIRCLED: ch = circled_marks(b, ch)
         if PUNCT: ch = punct_marks(b, ch)
@@ -371,6 +376,7 @@ def circled_marks(band, ch):
 
 
 PUNCT = os.environ.get('OCR_PUNCT', '1') == '1'
+STRETCH = float(os.environ.get('OCR_STRETCH', 1.4))       # Latin-dominant lines read this much wider
 PMARK = set('.,…·:;!?。、')
 
 

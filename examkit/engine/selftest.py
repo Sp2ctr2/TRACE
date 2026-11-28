@@ -18,6 +18,7 @@ import numpy as np, cv2
 ENG = os.path.dirname(os.path.abspath(__file__)); KIT = os.path.dirname(ENG)
 sys.path.insert(0, ENG)
 from synth import photograph, align_error
+from geom import ek_cmd
 
 CASES = {
     'a4photo': dict(profile='a4-2col', mode='photo', seed=11, curl=8),
@@ -151,7 +152,7 @@ def ink(img):
 def run_case(name, case, root, keep):
     d = root + '/' + name; shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
     log = open(d + '/log.txt', 'w'); rng = np.random.default_rng(case['seed']); STYLE.clear()
-    env = dict(os.environ, PYTHONPATH=ENG)
+    env = dict(os.environ, PYTHONPATH=ENG, PYTHONUTF8='1')
     sys.path.insert(0, ENG)
     # geometry of the profile
     g = json.loads(subprocess.run([sys.executable, ENG + '/geom.py'], env=dict(env, EXAM=_cfgdir(d, case)), capture_output=True, text=True).stdout)
@@ -167,7 +168,7 @@ def run_case(name, case, root, keep):
     gen = d + '/gen'; write_exam(gen, case, blocks, True, rng)
     blank = np.full((PH, PW), 255, np.uint8)
     cv2.imwrite(gen + '/scan/w1.png', blank); cv2.imwrite(gen + '/scan/wc1.png', cv2.cvtColor(blank, cv2.COLOR_GRAY2BGR))
-    sh([KIT + '/ek', 'quick', gen], env, log)
+    sh(ek_cmd('quick', gen), env, log)
     truth = cv2.imread(gen + '/m1.png')
     if truth is None: return dict(ok=False, why='generator render failed (see log)')
     truth = cv2.resize(truth, (PW, PH))
@@ -184,10 +185,10 @@ def run_case(name, case, root, keep):
         Image.fromarray(cv2.cvtColor(sk, cv2.COLOR_BGR2RGB)).save(run + '/src/01.pdf', resolution=200)
     # 3. pipeline (pencil boxes are masked, as a person would after looking at the page)
     write_exam(run, case, blocks, False, rng, masks=pencil)
-    r = sh([KIT + '/ek', 'warp', run], env, log)
+    r = sh(ek_cmd('warp', run), env, log)
     if r.returncode: return dict(ok=False, why='warp failed')
-    if case['mode'] == 'photo': sh([KIT + '/ek', 'dewarp', run], env, log)
-    r = sh([KIT + '/ek', 'build', run, 'selftest'], env, log)
+    if case['mode'] == 'photo': sh(ek_cmd('dewarp', run), env, log)
+    r = sh(ek_cmd('build', run, 'selftest'), env, log)
     qa = open(run + '/qa_report.txt').read().split('\n')[0] if os.path.exists(run + '/qa_report.txt') else 'QA missing'
     mine = cv2.imread(run + '/m1.png', 0)
     if mine is None: return dict(ok=False, why='build failed (see log)', qa=qa)

@@ -2,8 +2,9 @@
 # One-time setup per machine: python deps, Playwright + a Chromium-family browser, fonts, KaTeX, OCR.
 # Works on Linux, macOS and Windows (Git Bash / WSL).  Fonts are fetched from npm (not committed).
 set -e
-KIT="$(cd "$(dirname "$0")" && pwd)"
-PY=python3; command -v python3 >/dev/null || PY=python
+KIT="$(cd "$(dirname "$0")" && { pwd -W 2>/dev/null || pwd; })"     # native path (C:/… on Git Bash)
+PY=python3; command -v python3 >/dev/null 2>&1 && python3 -c "" >/dev/null 2>&1 || PY=python
+export PYTHONUTF8=1
 $PY -c "import cv2" 2>/dev/null || $PY -m pip install -q opencv-python-headless
 $PY -c "import PIL" 2>/dev/null || $PY -m pip install -q pillow
 command -v pdftoppm >/dev/null || $PY -c "import fitz" 2>/dev/null || $PY -m pip install -q pymupdf || echo "WARN: PDF 변환: poppler 또는 pymupdf 필요"
@@ -34,7 +35,7 @@ if [ ! -f "$KIT/vendor/ppocr/inference.onnx" ]; then
   (curl -fsSL -o "$KIT/vendor/ppocr/inference.onnx" "$HF/inference.onnx" && curl -fsSL -o "$KIT/vendor/ppocr/inference.yml" "$HF/inference.yml") \
     || { rm -f "$KIT/vendor/ppocr/inference.onnx"; echo "WARN: PP-OCR 모델을 받지 못함 — OCR은 tesseract로"; }
 fi
-if ! command -v tesseract >/dev/null; then
+if [ -z "$EK_SKIP_TESSERACT" ] && ! command -v tesseract >/dev/null; then
   case "$(uname -s)" in
     Linux)  (apt-get install -y -qq tesseract-ocr tesseract-ocr-kor >/dev/null 2>&1 || sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor >/dev/null 2>&1) || true ;;
     Darwin) command -v brew >/dev/null && brew install tesseract tesseract-lang >/dev/null 2>&1 || true ;;

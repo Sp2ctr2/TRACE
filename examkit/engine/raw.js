@@ -3,7 +3,7 @@ const GEO = JSON.parse(require('fs').readFileSync(process.env.EXAM + '/geom.json
 (async () => {
   const b = await chromium.launch({ executablePath: require('./chrome.js') });
   const p = await b.newPage({ viewport: { width: Math.ceil(GEO.css[0]), height: Math.ceil(GEO.css[1]) }, deviceScaleFactor: GEO.dsf });
-  await p.goto('file://' + process.env.EXAM + '/exam.html#raw');
+  await p.goto(require('url').pathToFileURL(require('path').join(process.env.EXAM, 'exam.html')).href + '#raw');
   await p.waitForSelector('body[data-ready]');
   await p.waitForTimeout(300);
   const secs = await p.$$('section.page');

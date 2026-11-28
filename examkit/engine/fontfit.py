@@ -40,7 +40,7 @@ def current_fonts():
 res = {}; per_line = {}
 try:
     for f in cands:
-        env = dict(os.environ, FONT_OVERRIDE=f, OPT2_LSMIN='-3', PYTHONPATH=ENG + ':' + E)
+        env = dict(os.environ, FONT_OVERRIDE=f, OPT2_LSMIN='-3', PYTHONPATH=ENG + os.pathsep + E)
         subprocess.run([sys.executable, ENG + '/all.py'], env=env, check=True, stdout=subprocess.DEVNULL)
         subprocess.run(['node', ENG + '/raw.js'], env=env, check=True)
         subprocess.run([sys.executable, ENG + '/opt2.py'], env=env, check=True, stdout=subprocess.DEVNULL)

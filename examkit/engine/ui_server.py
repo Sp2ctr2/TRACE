@@ -8,6 +8,8 @@ import json, os, re, sys, glob, time, threading, subprocess, mimetypes, shutil, 
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 ENG = os.path.dirname(os.path.abspath(__file__)); KIT = os.path.dirname(ENG)
+sys.path.insert(0, ENG)
+from geom import ek_cmd
 UI = os.path.join(KIT, 'ui')
 args = sys.argv[1:]
 PORT = int(args[args.index('--port') + 1]) if '--port' in args else 8765
@@ -125,13 +127,14 @@ def run_job(name, step, extra):
     if step not in STEPS: raise ValueError(step)
     jid = f'{int(time.time() * 1000):x}'
     log = d + f'/.ui_job_{jid}.log'
-    cmd = [KIT + '/ek', step, d] + [str(a) for a in extra if re.fullmatch(r'[\w.,\-가-힣]+', str(a))]
+    cmd = ek_cmd(step, d, *[str(a) for a in extra if re.fullmatch(r'[\w.,\-가-힣]+', str(a))])
     if step == 'rewarp':                                   # one page: straighten again (+ dewarp unless flat scan)
-        n = str(int(extra[0])); dw = '' if geom_of(d).get('anchor') == 'scan' else f' && "{KIT}/ek" dewarp "{d}" {n}'
-        cmd = ['bash', '-c', f'"{KIT}/ek" warp "{d}" {n}{dw}']
+        n = str(int(extra[0])); k_, d_ = ek_cmd()[-1].replace(os.sep, '/'), d.replace(os.sep, '/')
+        dw = '' if geom_of(d).get('anchor') == 'scan' else f' && "{k_}" dewarp "{d_}" {n}'
+        cmd = ['bash', '-c', f'"{k_}" warp "{d_}" {n}{dw}']
     f = open(log, 'w')
     proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=d)
-    job = dict(id=jid, exam=name, step=step, cmd=' '.join(os.path.basename(c) if i == 0 else c for i, c in enumerate(cmd)),
+    job = dict(id=jid, exam=name, step=step, cmd=' '.join(os.path.basename(c) if c.endswith('ek') else c for c in cmd if c != 'bash'),
                log=log, start=time.time(), end=None, code=None, proc=proc)
     with JLOCK: JOBS[jid] = job
 
@@ -263,7 +266,7 @@ class H(BaseHTTPRequestHandler):
             if not NAME_RE.match(name): raise ValueError('이름은 한글/영문/숫자/-/_/공백, 60자 이내')
             d = os.path.join(ROOT, name)
             if os.path.exists(d + '/config.json'): raise ValueError('이미 있는 이름')
-            r = subprocess.run([KIT + '/ek', 'new', d, j.get('profile') or 'a4-2col'], capture_output=True, text=True)
+            r = subprocess.run(ek_cmd('new', d, j.get('profile') or 'a4-2col'), capture_output=True, text=True)
             if r.returncode: raise ValueError(r.stdout + r.stderr)
             if j.get('title'):
                 c = json.load(open(d + '/config.json', encoding='utf-8')); c['title'] = j['title']

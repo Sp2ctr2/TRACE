@@ -63,6 +63,12 @@ DIVX_DEFAULT = ([_dx] if isinstance(_dx, (int, float)) else list(_dx)) if _dx is
 CONTENT = tuple(PROFILE.get('content') or ((BORDER or {}).get('rect') or SF))   # text area (scan px)
 
 
+def ek_cmd(*args):
+    """argv that runs the ek bash script (via bash on Windows, where scripts are not executable)"""
+    ek = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ek')
+    return (['bash', ek.replace(os.sep, '/')] if os.name == 'nt' else [ek]) + [str(a) for a in args]
+
+
 def Y(y): return Y0 + (y - Y0) * K
 def Yinv(y): return Y0 + (y - Y0) / K
 

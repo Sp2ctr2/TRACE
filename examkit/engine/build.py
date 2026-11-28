@@ -7,6 +7,8 @@ B = KIT + "/vendor"
 import geom as G
 from geom import K, Y, PW, PROFILE
 CFG = G.CFG
+from pathlib import Path as _P
+def _uri(p): return _P(os.path.abspath(p)).as_uri()      # proper file URL, also for drive-letter paths
 CIR = "①②③④⑤"
 CORR = json.load(open(W + "/corr.json")) if os.path.exists(W + "/corr.json") else {}
 
@@ -235,7 +237,7 @@ def img(n, x0, y0, x1, y1, clean=(), name=None, black=40, white=None, pad=6, dst
     fn = name or f'p{n}_{x0}_{y0}.png'; cv2.imwrite(W + '/img/' + fn, crop)
     mask(n, x0 - pad, y0 - pad, x1 + pad, y1 + pad)
     dx0, dy0, dx1, dy1 = dst or (x0, y0, x1, y1)
-    return (f'<img class="pic" src="file://{W}/img/{fn}" style="position:absolute;left:{dx0}px;top:{Y(dy0):.1f}px;'
+    return (f'<img class="pic" src="{_uri(W + '/img/' + fn)}" style="position:absolute;left:{dx0}px;top:{Y(dy0):.1f}px;'
             f'width:{dx1-dx0}px;height:{(dy1-dy0)*K:.1f}px">')
 
 def blank(x0, x1, y, bw=1.6):
@@ -552,7 +554,7 @@ def page_html(pages):
             + (f'.pg{{font-family:{font_family(PROFILE["fonts"]["body"])},serif}}' if PROFILE.get('fonts', {}).get('body') else '')
             + (f'.pg .ln:not(.g):not(.gb):not(.ttl2),.pg .ln:not(.g):not(.gb):not(.ttl2) :not(.katex):not(.katex *){{font-family:{font_family(os.environ["FONT_OVERRIDE"])},serif!important}}' if os.environ.get('FONT_OVERRIDE') else ''))
     head = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>{CFG.get("title", "exam")}</title>'
-            + ''.join(f'<link rel="stylesheet" href="file://{B}/{c}">' for _, cs in FONTS.values() for c in cs if os.path.exists(f'{B}/{c}'))
-            + (f'<link rel="stylesheet" href="file://{B}/katex/dist/katex.min.css">' if os.path.exists(f'{B}/katex') else '') +
+            + ''.join(f'<link rel="stylesheet" href="{_uri(B + "/" + c)}">' for _, cs in FONTS.values() for c in cs if os.path.exists(f'{B}/{c}'))
+            + (f'<link rel="stylesheet" href="{_uri(B + "/katex/dist/katex.min.css")}">' if os.path.exists(f'{B}/katex') else '') +
             f'<style>{CSS}{pcss}</style></head><body>')
     return head + "".join(f'<section class="page"><div class="pg">{p}</div></section>' for p in pages) + (FIT % G.ZOOM) + '</body></html>'

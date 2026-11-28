@@ -4,7 +4,7 @@ const exe = require('./chrome.js');
 (async () => {
   const b = await chromium.launch({ executablePath: exe });
   const p = await b.newPage({ viewport: { width: Math.ceil(GEO.css[0]), height: Math.ceil(GEO.css[1]) }, deviceScaleFactor: GEO.dsf });
-  await p.goto('file://' + process.env.EXAM + '/exam.html');
+  await p.goto(require('url').pathToFileURL(require('path').join(process.env.EXAM, 'exam.html')).href);
   await p.waitForSelector('body[data-ready]');
   await p.waitForTimeout(300);
   const nums = (process.argv[2] || '').split(',').filter(Boolean);

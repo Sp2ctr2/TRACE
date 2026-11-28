@@ -74,9 +74,20 @@ def profiles():
     return out
 
 
+_GEOM = {}
+
+
 def geom_of(d):
+    """page geometry (runs geom.py once per change of config/geom/layout, not per request)"""
+    key = tuple(os.path.getmtime(p) if os.path.exists(p) else 0 for p in (d + '/config.json', d + '/geom.json', d + '/layout.json'))
+    hit = _GEOM.get(d)
+    if hit and hit[0] == key: return hit[1]
     r = subprocess.run([sys.executable, ENG + '/geom.py'], env=dict(os.environ, EXAM=d), capture_output=True, text=True)
-    return json.loads(r.stdout) if r.returncode == 0 else {}
+    g = json.loads(r.stdout) if r.returncode == 0 else {}
+    _GEOM[d] = (key, g); return g
+
+
+_IMG = {}; _IMG_BYTES = [0]; _ILOCK = threading.Lock(); _ENH = {}
 
 
 def parse_blocks(path):
@@ -99,7 +110,8 @@ def image(d, kind, n, w):
     from disk: m{n}.png), dbg, src:<file>, qa_lines, sheet:<file>, out:<file>"""
     import cv2, numpy as np
     if kind == 'scan': p = f'{d}/scan/w{n}.png'
-    elif kind == 'scanc': p = f'{d}/scan/wc{n}.png'
+    elif kind in ('scanc', 'scanraw'): p = f'{d}/scan/wc{n}.png'
+    elif kind == 'diff': p = f'{d}/m{n}.png'
     elif kind == 'dbg': p = f'{d}/scan/dbg{n}.jpg'
     elif kind in ('render', 'raw'): p = f'{d}/m{n}.png'
     elif kind == 'qa_lines': p = f'{d}/qa_lines.png'
@@ -109,8 +121,29 @@ def image(d, kind, n, w):
     elif kind.startswith('sheet:'): p = safe_path(d, kind[6:])
     else: raise ValueError(kind)
     if not os.path.exists(p): raise FileNotFoundError(p)
-    img = cv2.imread(p, cv2.IMREAD_COLOR)
+    st = os.stat(p); ck = (p, kind, w, st.st_mtime_ns, st.st_size)
+    with _ILOCK:
+        if ck in _IMG: return _IMG[ck]
+    out = _image(d, kind, n, w, p)
+    with _ILOCK:                                   # small LRU (~160 MB): resized JPEGs are reused across requests
+        _IMG[ck] = out; _IMG_BYTES[0] += len(out)
+        while _IMG_BYTES[0] > 160e6 and _IMG:
+            k0 = next(iter(_IMG)); _IMG_BYTES[0] -= len(_IMG.pop(k0))
+    return out
+
+
+def _image(d, kind, n, w, p):
+    import cv2, numpy as np
+    if kind == 'diff': img = diff_image(d, n)
+    else: img = cv2.imread(p, cv2.IMREAD_COLOR)
     if img is None: raise FileNotFoundError(p)
+    if kind == 'scanc':                               # scanner-style clean-up (shadows, desk, contrast)
+        st = os.stat(p); ck = (p, st.st_mtime_ns)
+        if ck not in _ENH:
+            import enhance
+            if len(_ENH) > 8: _ENH.pop(next(iter(_ENH)))
+            _ENH[ck] = enhance.enhance(img)
+        img = _ENH[ck]
     if kind == 'render':
         g = geom_of(d); K = g.get('K', 1); Y0 = g.get('SF', [0, 0])[1]; PW = g.get('PW', 1980)
         sc = cv2.imread(f'{d}/scan/w{n}.png', 0); SH = sc.shape[0] if sc is not None else g.get('SH', 2800)
@@ -120,6 +153,39 @@ def image(d, kind, n, w):
         img = cv2.resize(img, (w, int(img.shape[0] * w / img.shape[1])), interpolation=cv2.INTER_AREA)
     ok, enc = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 86])
     return enc.tobytes()
+
+
+def render_on_scan(d, n, shape=None):
+    """rendered page m{n}.png mapped into scan coordinates (same transform as the overlay view)"""
+    import cv2, numpy as np
+    img = cv2.imread(f'{d}/m{n}.png', cv2.IMREAD_GRAYSCALE)
+    if img is None: return None
+    g = geom_of(d); K = g.get('K', 1); Y0 = g.get('SF', [0, 0])[1]; PW = g.get('PW', 1980)
+    SH = shape[0] if shape else g.get('SH', 2800)
+    img = cv2.resize(img, (PW, g.get('PH', img.shape[0])))
+    return cv2.warpAffine(img, np.float32([[1, 0, 0], [0, 1 / K, Y0 - Y0 / K]]), (PW, SH), borderValue=255)
+
+
+def diff_image(d, n):
+    """proofing view: ink in both = grey, only in the scan = red, only in the result = blue
+    (handwriting masks of p{n}.py are left out)"""
+    import cv2, numpy as np
+    sc = cv2.imread(f'{d}/scan/w{n}.png', cv2.IMREAD_GRAYSCALE)
+    if sc is None: return None
+    rd = render_on_scan(d, n, sc.shape)
+    if rd is None: return None
+    a = sc < 150; b = rd < 150
+    tol = np.ones((5, 5), np.uint8)                   # 2 px tolerance: small shifts are not differences
+    a_n = a & ~cv2.dilate(b.astype(np.uint8), tol).astype(bool)
+    b_n = b & ~cv2.dilate(a.astype(np.uint8), tol).astype(bool)
+    py = f'{d}/p{n}.py'
+    if os.path.exists(py):
+        for m in re.finditer(r'mask\(\s*\d+\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)', open(py, encoding='utf-8').read()):
+            x0, y0, x1, y1 = (int(float(v)) for v in m.groups()); a_n[y0:y1, x0:x1] = False
+    out = np.full(sc.shape + (3,), 255, np.uint8)
+    out[a & b] = (150, 150, 150); out[a & ~a_n & ~b] = (150, 150, 150); out[b & ~b_n & ~a] = (150, 150, 150)
+    out[a_n] = (40, 40, 220); out[b_n] = (215, 110, 30)
+    return out
 
 
 def run_job(name, step, extra):
@@ -133,7 +199,8 @@ def run_job(name, step, extra):
         dw = '' if geom_of(d).get('anchor') == 'scan' else f' && "{k_}" dewarp "{d_}" {n}'
         cmd = [ek_cmd()[0] if os.name == 'nt' else 'bash', '-c', f'"{k_}" warp "{d_}" {n}{dw}']
     f = open(log, 'w')
-    proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=d)
+    kw = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
+    proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=d, **kw)
     job = dict(id=jid, exam=name, step=step, cmd=' '.join(os.path.basename(c) if c.endswith('ek') else c for c in cmd if not c.lower().endswith(('bash', 'bash.exe'))),
                log=log, start=time.time(), end=None, code=None, proc=proc)
     with JLOCK: JOBS[jid] = job
@@ -142,6 +209,41 @@ def run_job(name, step, extra):
         job['code'] = proc.wait(); job['end'] = time.time(); f.close()
     threading.Thread(target=wait, daemon=True).start()
     return job
+
+
+def stop_job(j):
+    p = j['proc']
+    if j['code'] is not None: return
+    try:
+        if os.name == 'nt': subprocess.run(['taskkill', '/F', '/T', '/PID', str(p.pid)], capture_output=True)
+        else:
+            import signal; os.killpg(os.getpgid(p.pid), signal.SIGTERM)
+    except Exception: p.terminate()
+    with open(j['log'], 'a', encoding='utf-8') as f: f.write('\n[중지됨]\n')
+
+
+def search(d, q, regex=False):
+    rx = re.compile(q if regex else re.escape(q))
+    out = []
+    for p in sorted(glob.glob(d + '/c/p*.txt'), key=lambda s: int(re.findall(r'\d+', os.path.basename(s))[0])):
+        n = int(re.findall(r'\d+', os.path.basename(p))[0])
+        for i, l in enumerate(open(p, encoding='utf-8').read().split('\n')):
+            if l.startswith('#'): continue
+            for m in rx.finditer(l): out.append(dict(n=n, line=i, col=m.start(), text=l[:300]))
+            if len(out) >= 500: return out
+    return out
+
+
+def replace_all(d, q, r, regex=False):
+    rx = re.compile(q if regex else re.escape(q)); total = 0
+    for p in glob.glob(d + '/c/p*.txt'):
+        L = open(p, encoding='utf-8').read().split('\n'); hit = 0
+        for i, l in enumerate(L):
+            if l.startswith('#'): continue
+            nl, k = rx.subn(r if regex else r.replace('\\', '\\\\'), l); L[i] = nl; hit += k
+        if hit:
+            shutil.copy(p, p + '.bak'); open(p, 'w', encoding='utf-8').write('\n'.join(L)); total += hit
+    return total
 
 
 def job_view(j, since=0):
@@ -213,8 +315,8 @@ class H(BaseHTTPRequestHandler):
         if isinstance(body, (dict, list)): body = json.dumps(body, ensure_ascii=False).encode()
         elif isinstance(body, str): body = body.encode()
         self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
-        for k, v in (extra or {}).items(): self.send_header(k, v)
+        extra = dict(extra or {}); extra.setdefault('Cache-Control', 'no-store')
+        for k, v in extra.items(): self.send_header(k, v)
         self.end_headers(); self.wfile.write(body)
 
     def body(self):
@@ -253,11 +355,15 @@ class H(BaseHTTPRequestHandler):
             return self.static('/'.join(P))
         P = P[1:]
         if P == ['profiles']: return self.send(200, profiles())
-        if P == ['jobs']: return self.send(200, [job_view(j, 10 ** 9) for j in sorted(JOBS.values(), key=lambda j: -j['start'])][:30])
+        if len(P) == 3 and P[0] == 'jobs' and P[2] == 'stop' and m == 'POST':
+            stop_job(JOBS[P[1]]); return self.send(200, dict(ok=True))
+        if P == ['jobs']: return self.send(200, [job_view(j, 10 ** 9) for j in sorted(JOBS.values(), key=lambda j: -j['start'])
+                                                 if not q.get('exam') or j['exam'] == q['exam']][:30])
         if len(P) == 2 and P[0] == 'jobs': return self.send(200, job_view(JOBS[P[1]], int(q.get('since', 0))))
         if P == ['exams'] and m == 'GET':
             out = []
             for c in sorted(glob.glob(ROOT + '/*/config.json'), key=os.path.getmtime, reverse=True):
+                if os.path.basename(os.path.dirname(c)).startswith('.'): continue
                 try: out.append(exam_info(os.path.basename(os.path.dirname(c))))
                 except Exception: pass
             return self.send(200, dict(root=ROOT, exams=out))
@@ -274,7 +380,32 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, exam_info(name))
         if not P or P[0] != 'exams' or len(P) < 2: raise FileNotFoundError('/'.join(P))
         name = P[1]; d = exam_dir(name); R = P[2:]
+        if not R and m == 'DELETE':                     # moved to <root>/.trash, not destroyed
+            if any(j['exam'] == name and j['code'] is None for j in JOBS.values()): raise ValueError('작업이 실행 중입니다')
+            os.makedirs(ROOT + '/.trash', exist_ok=True)
+            shutil.move(d, ROOT + f'/.trash/{name}-{int(time.time())}'); return self.send(200, dict(ok=True))
         if not R: return self.send(200, exam_info(name))
+        if R == ['duplicate'] and m == 'POST':
+            new = self.json_body().get('name') or f'{name} 사본'
+            k = 2
+            while os.path.exists(os.path.join(ROOT, new)): new = f'{name} 사본 {k}'; k += 1
+            if not NAME_RE.match(new): raise ValueError('이름은 한글/영문/숫자/-/_/공백, 60자 이내')
+            shutil.copytree(d, os.path.join(ROOT, new), ignore=shutil.ignore_patterns('.ui_job_*', '*.bak'))
+            return self.send(200, exam_info(new))
+        if R == ['search']:
+            return self.send(200, search(d, q.get('q', ''), q.get('re') == '1') if q.get('q') else [])
+        if R == ['replace'] and m == 'POST':
+            j = self.json_body()
+            if not j.get('q'): raise ValueError('찾을 내용이 비어 있습니다')
+            return self.send(200, dict(count=replace_all(d, j['q'], j.get('r', ''), bool(j.get('re')))))
+        if R == ['zip']:                                # result pages as one ZIP
+            import io, zipfile
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w', zipfile.ZIP_STORED) as z:
+                for p in sorted(glob.glob(d + '/out/*')): z.write(p, os.path.basename(p))
+            t = json.load(open(d + '/config.json', encoding='utf-8')).get('title') or name
+            return self.send(200, buf.getvalue(), 'application/zip',
+                             {'Content-Disposition': "attachment; filename*=UTF-8''" + urllib.parse.quote(t + '.zip')})
         k = R[0]
         if k == 'upload' and m == 'POST':
             fn = os.path.basename(urllib.parse.unquote(self.headers.get('X-Filename', '')))
@@ -287,7 +418,8 @@ class H(BaseHTTPRequestHandler):
             j = self.json_body(); job = run_job(name, j.get('step'), j.get('args', []))
             return self.send(200, job_view(job))
         if k == 'img':
-            try: return self.send(200, image(d, q.get('kind', 'scan'), int(q.get('n', 1)), int(q.get('w', 0) or 0)), 'image/jpeg')
+            try: return self.send(200, image(d, q.get('kind', 'scan'), int(q.get('n', 1)), int(q.get('w', 0) or 0)), 'image/jpeg',
+                                  {'Cache-Control': 'private, max-age=600'})
             except FileNotFoundError:          # being rewritten by a running job, or not made yet: placeholder, not an error
                 return self.send(200, PLACEHOLDER, 'image/svg+xml', {'X-Missing': '1'})
         if k == 'file':
@@ -297,6 +429,8 @@ class H(BaseHTTPRequestHandler):
             dl = {'Content-Disposition': "attachment; filename*=UTF-8''" + urllib.parse.quote(os.path.basename(p))} if q.get('dl') else {}
             return self.send(200, open(p, 'rb').read(), ct, dl)
         if k == 'geom': return self.send(200, geom_of(d))
+        if k == 'blocks':                              # every page's text blocks at once (review flags, QA to-do list)
+            return self.send(200, {str(n): parse_blocks(f'{d}/c/p{n}.txt') for n in sorted(set(pages(d)) | set(exam_info(name)['pyfiles']))})
         if k == 'sources': return self.send(200, sources(d))
         if k == 'corners':
             p = d + '/corners.json'

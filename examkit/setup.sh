@@ -28,6 +28,10 @@ fetch @fontsource/noto-sans-kr fnsans   # Noto Sans KR  (≈ 맑은 고딕/윤�
 fetch @fontsource/tinos ftinos          # Tinos  (= Times New Roman 메트릭)
 fetch @fontsource/arimo farimo          # Arimo  (= Arial 메트릭)
 fetch katex katex                       # 수식 ($...$)
+fetch @fontsource/ibm-plex-mono uimono      # UI 고정폭 (편집기)
+fetch codemirror@5.65.16 cm                 # UI 편집기
+[ -f pretendard/PretendardVariable.woff2 ] || { mkdir -p pretendard && curl -fsSL -o pretendard/PretendardVariable.woff2 \
+  https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/woff2/PretendardVariable.woff2 || echo 'WARN: UI 글꼴(Pretendard) 받기 실패 — 시스템 글꼴 사용'; }
 # OCR engine: PaddleOCR PP-OCRv5 Korean recognition model (ONNX, Apache-2.0, ~13 MB) + onnxruntime
 $PY -c "import onnxruntime, yaml" 2>/dev/null || $PY -m pip install -q onnxruntime pyyaml || echo "WARN: onnxruntime 설치 실패 — OCR은 tesseract로"
 if [ ! -f "$KIT/vendor/ppocr/inference.onnx" ]; then

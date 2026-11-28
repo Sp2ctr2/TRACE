@@ -210,6 +210,8 @@ def pp_lines(bands):
         pad = cv2.copyMakeBorder(b, 6, 6, 10, 10, cv2.BORDER_CONSTANT, value=255)
         text, conf, ch = ppocr.recognise(pad)
         ch = [(x - 10, c, p) for x, c, p in ch]
+        if CIRCLED: ch = circled_marks(b, ch)
+        if PUNCT: ch = punct_marks(b, ch)
         vis = [q for q in ch if q[1].strip()]
         if len(vis) >= 4:
             xs = [q[0] for q in vis]; gaps = np.diff(xs); mg = float(np.median(gaps)) if len(gaps) else 0
@@ -229,6 +231,136 @@ def pp_lines(bands):
             text = '\ue200 ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
         res.append(text); CONF.append(conf * 100)
     return res
+
+
+CIRCLED = os.environ.get('OCR_CIRCLED', '1') == '1'
+CIRC_SET = '①②③④⑤⑥⑦⑧⑨⑩' + '㉠㉡㉢㉣㉤㉥㉦㉧㉨' + 'ⓐⓑⓒⓓⓔⓕⓖ' + '㉮㉯㉰㉱㉲㉳'
+_TPL = {}
+
+
+def _norm_glyph(g):
+    """grey glyph crop (white paper) -> 40x40 float, ink=1, blurred a little (tolerates font differences)"""
+    g = cv2.resize(g, (40, 40), interpolation=cv2.INTER_AREA).astype(np.float32)
+    g = np.clip((255 - g) / max(1.0, 255 - float(g.min())), 0, 1)
+    g = cv2.GaussianBlur(g, (5, 5), 1.2)
+    g -= g.mean(); return g / (np.linalg.norm(g) + 1e-6)
+
+
+def circ_templates():
+    """circled numbers / Hangul / Latin letters rendered in the bundled 바탕 and 돋움 faces"""
+    if _TPL: return _TPL
+    from PIL import Image, ImageDraw, ImageFont
+    import glob as _g
+    fonts = _g.glob(os.path.join(KIT, 'vendor', 'hanb', 'fonts', '*.woff')) + _g.glob(os.path.join(KIT, 'vendor', 'hdot', 'fonts', '*.woff'))
+    for f in fonts:
+        try: ft = ImageFont.truetype(f, 72)
+        except Exception: continue
+        for c in CIRC_SET:
+            im = Image.new('L', (110, 110), 255); ImageDraw.Draw(im).text((10, 0), c, font=ft, fill=0)
+            a = np.array(im); ys, xs = np.where(a < 128)
+            if not len(xs): continue
+            _TPL.setdefault(c, []).append(_norm_glyph(a[ys.min():ys.max() + 1, xs.min():xs.max() + 1]))
+    return _TPL
+
+
+def circled_marks(band, ch):
+    """circled characters the recogniser misreads or drops (㉠ -> ②/ㄴ, ⓐ -> @/©, ① lost): every round
+    outline with a hole and something inside, at text size, is classified against rendered templates and
+    replaces whatever was read at that spot"""
+    T = circ_templates()
+    if not T: return ch
+    ink = (band < 140).astype(np.uint8)
+    rows = ink.sum(1)
+    if rows.max() < 3: return ch
+    on = np.where(rows >= 0.15 * rows.max())[0]; xh = on[-1] - on[0] + 1
+    cs, hier = cv2.findContours(ink, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hier is None: return ch
+    for k, c in enumerate(cs):
+        if hier[0][k][3] != -1 or hier[0][k][2] == -1: continue           # outer contour with a hole
+        x, y, w, hh = cv2.boundingRect(c)
+        if not (0.6 * xh <= hh <= 1.3 * xh and 0.8 <= w / max(1, hh) <= 1.25): continue
+        area = cv2.contourArea(c); per = cv2.arcLength(c, True)
+        if 4 * np.pi * area / max(1, per * per) < 0.72: continue
+        core = ink[y + int(0.25 * hh):y + int(0.75 * hh), x + int(0.25 * w):x + int(0.75 * w)]
+        if not core.size or core.mean() < 0.08: continue                  # empty ring: ㅇ, o, 0, O
+        g = _norm_glyph(band[y:y + hh, x:x + w])
+        sc = sorted(((max(float((g * t).sum()) for t in ts), cc) for cc, ts in T.items()), reverse=True)
+        (s1, best), (s2, _) = sc[0], sc[1]
+        if s1 < 0.55 or s1 - s2 < 0.03: continue
+        lo, hi = x - 0.15 * w, x + 1.15 * w
+        ch = [q for q in ch if not (lo <= q[0] <= hi and q[1].strip())] + [(x + w / 2, best, 0.9)]
+    return sorted(ch, key=lambda q: q[0])
+
+
+PUNCT = os.environ.get('OCR_PUNCT', '1') == '1'
+PMARK = set('.,…·:;!?。、')
+
+
+def punct_marks(band, ch):
+    """periods / commas / dot leaders the recogniser dropped (it often loses a '.' or ',' at a word end,
+    and CTC merges '......' into one or two dots): small dark blobs sitting on the text baseline, alone in
+    their columns, with no punctuation read next to them, are put back (a run of them as that many dots)"""
+    h, w = band.shape
+    ink = (band < 140).astype(np.uint8)
+    rows = ink.sum(1)
+    if rows.max() < 3: return ch
+    on = np.where(rows >= 0.15 * rows.max())[0]
+    top, base = int(on[0]), int(on[-1]); xh = base - top + 1
+    if xh < 10: return ch
+    nc, lab, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    mn = np.full(nc, 255.0); np.minimum.at(mn, lab.ravel(), band.ravel().astype(float))
+    _, lab2, st2, _ = cv2.connectedComponentsWithStats((band < 200).astype(np.uint8), connectivity=8)   # faint joins
+    colink = ink[top:base + 1].any(0)
+    letters = [i for i in range(1, nc) if st[i, 3] >= 0.4 * xh]
+    if len(letters) < 3: return ch
+    dark = float(np.median(mn[letters]))
+    cand, mids = [], []
+    for i in range(1, nc):
+        x, y, cw, chh, a = st[i]
+        cy = y + chh / 2
+        if (a >= 3 and cw <= 0.25 * xh and chh <= 0.25 * xh and top + 0.3 * xh <= cy <= top + 0.75 * xh
+                and mn[i] <= dark + 70):                                 # centred dots: '⋯⋯' style leaders
+            x0, x1 = max(0, x - 1), min(w, x + cw + 1); win = lab[top:base + 1, x0:x1]
+            j = lab2[int(cy), x + cw // 2] or lab2[lab == i][0]
+            if not ((win != i) & (win > 0)).any() and st2[j, 2] <= 0.3 * xh and st2[j, 3] <= 0.3 * xh:
+                mids.append(x + cw / 2)
+        if not (a >= max(4, (0.07 * xh) ** 2) and cw <= 0.3 * xh and chh <= 0.45 * xh and cw >= 0.06 * xh): continue
+        if y + chh - 1 < base - 0.18 * xh or y < top + 0.5 * xh or y + chh - 1 > base + 0.3 * xh: continue
+        if mn[i] > dark + 35: continue                                   # lighter than print: pencil
+        j = lab2[y + chh // 2, x + cw // 2] or lab2[lab == i][0]
+        if st2[j, 2] > 0.35 * xh or st2[j, 3] > 0.5 * xh: continue        # a broken-off piece of a letter stroke
+        x0, x1 = max(0, x - 1), min(w, x + cw + 1)
+        r0 = max(top, y - int(0.55 * xh)); win = lab[r0:base + 1, x0:x1]
+        if ((win != i) & (win > 0)).any(): continue                     # ink just above it: part of i ! ? : ; 응
+        comma = chh >= 1.35 * cw or y + chh - 1 > base + 0.1 * xh
+        left = np.where(colink[:max(0, x - 1)])[0]; right = np.where(colink[x + cw + 1:])[0]
+        lgap = x - 1 - left[-1] if len(left) else 1e9; rgap = right[0] if len(right) else 1e9
+        cand.append((x + cw / 2, ',' if comma else '.', lgap, rgap))
+    runs, cur = [], []
+    for x in sorted(mids):
+        if cur and x - cur[-1] > 0.7 * xh: runs.append(cur); cur = []
+        cur.append(x)
+    runs.append(cur)
+    for r in runs:
+        if len(r) >= 3 and np.ptp(np.diff(r)) <= 0.25 * xh:             # evenly spaced: a dot leader
+            lo, hi = r[0] - 0.3 * xh, r[-1] + 0.3 * xh
+            ch = [q for q in ch if not (q[1] in '.…·⋯ㆍ-~' and lo <= q[0] <= hi)] + [(x, '.', 0.9) for x in r]
+    ch = sorted(ch, key=lambda q: q[0])
+    if not cand: return ch
+    cand.sort()
+    groups, cur = [], [cand[0]]
+    for c in cand[1:]:
+        if c[1] == '.' and cur[-1][1] == '.' and c[0] - cur[-1][0] <= 0.6 * xh: cur.append(c)
+        else: groups.append(cur); cur = [c]
+    groups.append(cur)
+    near = lambda x, r: [q for q in ch if q[1] in PMARK and abs(q[0] - x) <= r]
+    for g in groups:
+        if len(g) >= 2:                                                   # dot leader: exactly that many dots
+            lo, hi = g[0][0] - 0.3 * xh, g[-1][0] + 0.3 * xh
+            ch = [q for q in ch if not (q[1] in '.…·' and lo <= q[0] <= hi)] + [(q[0], '.', 0.9) for q in g]
+        elif g[0][2] <= 0.35 * xh and g[0][3] >= 0.15 * xh and not near(g[0][0], 0.45 * xh):
+            ch = ch + [(g[0][0], g[0][1], 0.9)]          # hugs the letter before it, word gap (or line end) after
+    return sorted(ch, key=lambda q: q[0])
 
 
 DECOR = re.compile(r'\s*[\[(]?\s*(뒷\s*면|다음\s*장|다음\s*쪽|뒤\s*쪽|앞\s*면)\s*(에\s*)?계속\s*[\])]?\s*$')

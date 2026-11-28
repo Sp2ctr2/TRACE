@@ -47,7 +47,7 @@ function log(...a) { console.log(...a); }
       const shot = (n) => p.screenshot({ path: path.join(work, 'shots', `${br}-${n}.png`) });
       const waitJob = async (ms) => {
         await p.waitForTimeout(900);
-        await p.waitForFunction(() => !document.querySelector('#logDot').classList.contains('run') || /종료|완료/.test(document.querySelector('#logTitle').textContent), null, { timeout: ms });
+        await p.waitForFunction(() => document.querySelector('#log').dataset.state !== 'run', null, { timeout: ms });
         await p.waitForTimeout(1500); return p.textContent('#logTitle');
       };
       try {
@@ -60,25 +60,30 @@ function log(...a) { console.log(...a); }
         await p.click('#newForm button[value=ok]'); await p.waitForTimeout(1200);
         await p.setInputFiles('#fileSrc', path.join(ST, 'src', '01.pdf')); await p.waitForTimeout(1500); await shot(1);
         await p.click('#pipeline .step.auto');
-        const a = await waitJob(300000); if (!/종료 \(2\)|완료/.test(a)) throw new Error('auto: ' + a);
+        const a = await waitJob(300000); if (!/검수 필요|완료/.test(a)) throw new Error('auto: ' + a);
         await p.click('[data-tab=edit]'); await p.waitForTimeout(1500);
-        await p.fill('#code', fs.readFileSync(path.join(ST, 'c', 'p1.txt'), 'utf8')); await p.click('#saveBtn'); await p.waitForTimeout(800);
+        const setCode = (t, m) => p.evaluate(([t_, m_]) => window.ekEditor.set(t_, m_, true), [t, m]);
+        await setCode(fs.readFileSync(path.join(ST, 'c', 'p1.txt'), 'utf8'), 'text'); await p.click('#saveBtn'); await p.waitForTimeout(800);
         await p.click('#fileSeg [data-f=page]'); await p.waitForTimeout(800);
-        await p.fill('#code', fs.readFileSync(path.join(ST, 'p1.py'), 'utf8')); await p.click('#saveBtn'); await p.waitForTimeout(800);
+        await setCode(fs.readFileSync(path.join(ST, 'p1.py'), 'utf8'), 'page'); await p.click('#saveBtn'); await p.waitForTimeout(800);
         await p.click('#fileSeg [data-f=text]'); await p.waitForTimeout(800);
         await p.click('#previewBtn'); const q = await waitJob(120000); if (!/완료/.test(q)) throw new Error('preview: ' + q);
         await p.click('#viewMode [data-v=overlay]'); await p.waitForTimeout(1200); await shot(2);
         await p.click('[data-tab=cfg]'); await p.waitForTimeout(1000);
-        await p.fill('#cfgForm [name=answers]', '2, 4, 2, 3'); await p.fill('#cfgForm [name=points]', '3, 4, 3, 2');
-        await p.selectOption('#cfgForm [name=answer_style]', 'circle');
+        await p.fill('#qCount', '4');
+        const key = [[2, 3], [4, 4], [2, 3], [3, 2]];
+        for (const [i, [a, pt]] of key.entries()) {
+          await p.click(`#akey .aq[data-i="${i}"] .ch[data-c="${a}"]`); await p.fill(`#akey .aq[data-i="${i}"] input`, String(pt));
+        }
+        await p.selectOption('#cfgStyle', 'circle');
         await p.fill('#cfgForm [name=essay]', '## 서술형 1\n(1) $x=2$ 또는 $x=3$');
         await p.fill('#cfgForm [name=essay_points]', '88'); await p.check('#cfgForm [name=answerpage]');
         await p.click('#cfgForm button[type=submit]'); await p.waitForTimeout(1500);
-        await p.click('#pipeline [data-step=build]'); const bl = await waitJob(400000); if (!/완료/.test(bl)) throw new Error('build: ' + bl);
+        await p.click('#stepsBtn'); await p.click('#stepsMenu [data-step=build]'); const bl = await waitJob(400000); if (!/완료/.test(bl)) throw new Error('build: ' + bl);
         await p.click('[data-tab=qa]'); await p.waitForTimeout(1200); await shot(3);
         const head = (await p.textContent('#qaHead')).trim(); if (!head.includes('통과')) throw new Error('QA: ' + head);
         await p.click('[data-tab=out]'); await p.waitForTimeout(1500); await shot(4);
-        const n = await p.$$eval('#jpgThumbs .thumb', (x) => x.length); if (n !== 2) throw new Error('expected 2 output pages, got ' + n);
+        const n = await p.$$eval('#jpgThumbs .pcard', (x) => x.length); if (n !== 2) throw new Error('expected 2 output pages, got ' + n);
         if (errs.length) throw new Error('browser errors: ' + errs.join(' | '));
         results[br] = 'PASS';
       } catch (e) {

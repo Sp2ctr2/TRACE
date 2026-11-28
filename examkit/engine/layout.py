@@ -196,6 +196,14 @@ def emit(page, o, force=False):
     for c in page['cols']:
         for B in c['loose']:
             L.append(f"    # candidate (verify on grid image): {'bogi' if B['bogi'] else 'rect'}({B['x0']}, {B['y0']}, {B['x1']}, {B['y1']}{', gap=%d, tx=%d' % (B['gap'], B['tx']) if B['bogi'] else ''}{', 2.5, top=False' if B.get('top_frame') and not B['bogi'] else ''})")
+    if G.PROFILE_NAME != 'cnu-b4' and os.environ.get('EK_TABLES', '1') == '1':     # ruled tables -> grid (tables.py)
+        try:
+            import tables as _T
+            blks = [B for c in page['cols'] for B in c['blocks']]
+            for t in _T.find(o):
+                covered = any(B['x0'] < t['x1'] and t['x0'] < B['x1'] and B['y0'] < t['ys'][-1] and t['ys'][0] < B['y1'] for B in blks)
+                L += [ln for ln in _T.code(o, [t]) if not (covered and 'label(' in ln)]   # text already in a block: lines only
+        except Exception as e: print('tables:', e)
     L.append(f'    s += place_all({n}, W + "/c/p{n}.txt")')
     L.append('    return s')
     T = ['% auto-generated skeleton: replace each «…» with the line text (keep line order)']

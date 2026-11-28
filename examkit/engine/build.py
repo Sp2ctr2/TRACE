@@ -57,6 +57,7 @@ def _inline(s):
 
 META = {}
 ROLE = {}
+GRP = [0]
 QLS, QWS = 0.6, 5.0
 CHDX = float(PROFILE.get('choice_dx', -4.0 if G.PROFILE_NAME == 'cnu-b4' else 0.0))   # optical nudge of ①..⑤ lines (CNU only)
 WSF2, WSF3 = (2.0, 3.0) if G.PROFILE_NAME == 'cnu-b4' else (0.0, 0.0)   # floors for fitted word spacing
@@ -172,7 +173,9 @@ def textline(x, yc, html, w=None, size=30, cls="", key="", meta=None):
         cls2 = " ".join(c_ for c_ in cls.split() if c_ not in ('j', 'mx', 'shr')) + " fin"
         st = (f"left:{xl:.1f}px;top:{Y(yc) - size * 0.56:.1f}px;font-size:{size}px;letter-spacing:{ls:.2f}px;word-spacing:{ws:.2f}px;"
               f"--tr:{tr:.1f};--tl:{xl:.1f};--k:{kind};")
-        return f'<div class="ln {cls2}" data-k="{kind}" data-r="{role}" data-e="{1 if _is_eng(html) else 0}" data-id="{key}" style="{st}">{html}</div>'
+        gattr = (f' data-g="{meta["g"]}" data-sr="{float(meta["r"]):.1f}" data-sl="{float(meta["l"]):.1f}"'
+                 if meta and meta.get('g') and kind == 'n' and not meta.get('own') else '')
+        return f'<div class="ln {cls2}" data-k="{kind}" data-r="{role}" data-e="{1 if _is_eng(html) else 0}" data-id="{key}"{gattr} style="{st}">{html}</div>'
     pl = PLACE.get(key)
     if pl and pl['sc'] >= PTHR and 'nopl' not in cls and ('j' in cls.split() or not cls.strip() or 'hb' in cls.split() or 'shr' in cls.split()):
         x = pl['x']; w = None
@@ -434,6 +437,8 @@ def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, v
         tt = re.sub(r'^[_#*~]+', '', t)
         isch = bool(re.match(r'^[①②③④⑤]', tt))
         cont = (not isch) and prev_choice is not None and not re.match(r'^(\d+\.|\[|@|㉠|㉡|ㄱ\.|ㄴ\.|ㄷ\.|ㄹ\.)', tt)
+        if isch and prev_choice is None: GRP[0] += 1                      # B03: a new run of choices = a new group
+        enum = re.match(r'^(ㄱ|ㄴ|ㄷ|ㄹ|ㅁ|[가-하]|[A-E]|[a-e])[.)]\s|^\((ㄱ|ㄴ|ㄷ|ㄹ|[가-마]|[A-E])\)\s|^[•·\-–]\s|^[㉠-㉤]\s', tt)
         if re.match(r'^\d+\.', tt) and colname != 'N' and '귀택지도' not in tt: role = 'stem'
         elif isch or cont: role = 'choice'
         elif prev_role == 'stem' and not t.startswith('@') and not re.match(r'^[㉠㉡ㄱ-ㅎ(\[]', tt) and '»' in t: role = 'stem'
@@ -442,7 +447,8 @@ def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, v
         ROLE[f"{n}:{colname}.{i}" if colname[-1].isdigit() else f"{n}:{colname}{i}"] = role
         meta = dict(n=n, y=r['y'], l=xl, r=xr, x0=x0, x1=x1, fx='x' in fl, fr='r' in fl, kind='n' if 'n' in fl else 'j',
                     choice=isch, parent=prev_choice if cont else None, cr=_cr(CR[0], r['y']), cl=_cr(CL_[0], r['y']), role=role,
-                    own=bool(fl.get('own')), fsz=fl.get('size'), pencil=bool(fl.get('pencil')))
+                    own=bool(fl.get('own')), fsz=fl.get('size'), pencil=bool(fl.get('pencil')),
+                    g=(f"c{GRP[0]}" if (isch or cont) else (f"e:{n}:{colname}" if enum else None)))
         if isch: prev_choice = key
         elif not cont: prev_choice = None
         if ' ¦ ' in t:
@@ -524,7 +530,7 @@ var tr=parseFloat(el.style.getPropertyValue('--tr'));var k=el.dataset.k;var fs=p
 var t=el.textContent;var s=(t.match(/[ \u00a0]/g)||[]).length;var n=t.length;
 function right(){return (el.getBoundingClientRect().right-pg.left)/Z;}
 var ws=parseFloat(el.style.wordSpacing)||0, ls=parseFloat(el.style.letterSpacing)||0; var cap=el.dataset.e=='1'?Math.max(ls+0.8,1.0):3.2;
-(function(){var lft=(el.getBoundingClientRect().left-pg.left)/Z;var need=(tr-right())/(n-1)+ls;if(need<-1.9){ls=Math.min(ls,-1.0);el.style.letterSpacing=ls+'px';if(s>0){ws=Math.min(ws,4);el.style.wordSpacing=ws+'px';}var w=right()-lft;var sc=(tr-lft)/w;el.style.transformOrigin='0 50%%';el.style.transform='scaleX('+sc+')';el.dataset.sx=sc;}})();
+(function(){var lft=(el.getBoundingClientRect().left-pg.left)/Z;var need=(tr-right())/(n-1)+ls;if(need<-1.8){ls=Math.min(ls,-1.0);el.style.letterSpacing=ls+'px';if(s>0){ws=Math.min(ws,4);el.style.wordSpacing=ws+'px';}var w=right()-lft;var sc=(tr-lft)/w;el.style.transformOrigin='0 50%%';el.style.transform='scaleX('+sc+')';el.dataset.sx=sc;}})();
 if(el.dataset.sx){return;}
 if(el.dataset.r=='stem'&&k=='n'&&right()>tr+0.5){ls=Math.min(ls,0.3);ws=Math.min(ws,3);el.style.letterSpacing=ls+'px';el.style.wordSpacing=ws+'px';var lft=(el.getBoundingClientRect().left-pg.left)/Z;if(right()>tr+0.5){var sc=(tr-lft)/(right()-lft);el.style.transformOrigin='0 50%%';el.style.transform='scaleX('+sc+')';el.dataset.sx=sc;return;}}
 for(var it=0;it<6;it++){var d=tr-right();
@@ -532,6 +538,17 @@ for(var it=0;it<6;it++){var d=tr-right();
  else { if(d>=-0.4)break; ls+=d/(n-1); if(ls<-2.2){ls=-2.2;} el.style.letterSpacing=ls+'px';}}
 var ov=right()-tr; if(ov>1){var w0=el.getBoundingClientRect().width/Z; el.style.transformOrigin='0 50%%'; el.style.transform='scaleX('+((w0-ov)/w0)+')';}
 });
+/* B03/B05: the lines of one choice group (or one enumerated list) share one letter-spacing, as typeset.
+   A line our wider font makes overflow keeps the group's spacing and is narrowed a little (>= 93 %%) instead;
+   only a line that needs more than that (set apart in the print) keeps its own tighter spacing */
+(function(){var G={};document.querySelectorAll('.ln.fin[data-g]').forEach(function(el){if(el.dataset.sx)return;(G[el.dataset.g]=G[el.dataset.g]||[]).push(el);});
+Object.keys(G).forEach(function(g){var L=G[g];if(L.length<2)return;
+ var v=L.map(function(el){return parseFloat(el.style.letterSpacing)||0});var hi=Math.max.apply(null,v);
+ L.forEach(function(el,i){if(v[i]>=hi-0.01)return;var pg=el.closest('.pg').getBoundingClientRect();var t0=el.style.transform,o0=el.style.transformOrigin;
+  el.style.transform='';el.style.letterSpacing=hi+'px';var tr=parseFloat(el.style.getPropertyValue('--tr'));var r=el.getBoundingClientRect();var ov=(r.right-pg.left)/Z-tr;
+  if(ov<=1)return;var w=r.width/Z;var sc=(w-ov)/w;
+  if(sc>=0.93){el.style.transformOrigin='0 50%%';el.style.transform='scaleX('+sc+')';}
+  else{el.style.letterSpacing=v[i]+'px';el.style.transform=t0;el.style.transformOrigin=o0;}});});})();
 document.body.dataset.ready=1;});</script>"""
 
 # font aliases usable as block option font=<alias>, profile fonts.body, ek fontfit candidates

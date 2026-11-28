@@ -47,14 +47,14 @@ def run(W):
     for k, m, t in lines:
         if m.get('fx') or m.get('own'): continue
         c = col(m['n'], t['tl'])
-        L[c].append(t['tl'])
+        L[c].append(t['tl'])                                # edges come from every line; only ragged lines move onto them
         if t.get('kind') == 'j' and not m.get('fr'): R[c].append(t['tr'])
     Lmap = {c: _snap(v, 2.5, 3, 5) for c, v in L.items()}
     Rmap = {c: _snap(v, 2.5, 3, 5) for c, v in R.items()}
     for k, m, t in lines:
         if m.get('fx') or m.get('own'): continue
         c = col(m['n'], t['tl'])
-        nl = Lmap.get(c, {}).get(t['tl'], t['tl'])
+        nl = Lmap.get(c, {}).get(t['tl'], t['tl']) if t.get('kind') == 'n' else t['tl']
         if nl != t['tl']: t['tl'] = nl; moved += 1
         if t.get('kind') == 'j' and not m.get('fr'):
             nr = Rmap.get(c, {}).get(t['tr'], t['tr'])

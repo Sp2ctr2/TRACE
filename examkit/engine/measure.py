@@ -238,6 +238,8 @@ for p in PASS:
         if mt.get('cl') and tl < mt['cl']: tl = mt['cl']
         TG[k] = dict(tl=float(tl - lb), tr=float(min(tr, cap) + (0 if mt['fr'] else rb)), kind=p['kind'])
 json.dump(TG, open(W + '/targets.json', 'w'))
+if os.environ.get('EK_ALIGN', '1') == '1':          # B01/B02/B04: shared edges (align.py)
+    import align; align.run(W)
 json.dump(corr, open(W + '/corr.json', 'w'))
 big = [r for r in report if abs(r[1]) > 3 or abs(r[2]) > 3 or abs(r[3]) > 4]
 print('updated', upd, 'big', len(big))

@@ -183,8 +183,8 @@ def diff_image(d, n):
         for m in re.finditer(r'mask\(\s*\d+\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)', open(py, encoding='utf-8').read()):
             x0, y0, x1, y1 = (int(float(v)) for v in m.groups()); a_n[y0:y1, x0:x1] = False
     out = np.full(sc.shape + (3,), 255, np.uint8)
-    out[a & b] = (150, 150, 150); out[a & ~a_n & ~b] = (150, 150, 150); out[b & ~b_n & ~a] = (150, 150, 150)
-    out[a_n] = (40, 40, 220); out[b_n] = (215, 110, 30)
+    out[a & b] = (190, 190, 190); out[a & ~a_n & ~b] = (190, 190, 190); out[b & ~b_n & ~a] = (190, 190, 190)
+    out[a_n] = (74, 74, 176); out[b_n] = (90, 74, 63)
     return out
 
 

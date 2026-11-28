@@ -564,7 +564,7 @@ function drawStage(resetScroll) {
   else if (S.view === 'swipe') st.innerHTML = pg(sk, '', true, rendered ? `<img class="swipe" src="${esc(img('render', n, q))}" style="clip-path:inset(0 0 0 ${S.swipe}%)" alt=""><div class="handle" style="left:${S.swipe}%"><span class="l">원본</span><span class="r">결과</span></div>` : norender);
   else if (S.view === 'diff') {
     st.innerHTML = rendered ? pg('diff', '', true) : pg(sk, '', true, norender);
-    if (rendered) $('.work').insertAdjacentHTML('beforeend', '<div class="legend"><span><i style="background:#dc2828"></i>원본에만 있음</span><span><i style="background:#1e6ed7"></i>결과에만 있음</span></div>');
+    if (rendered) $('.work').insertAdjacentHTML('beforeend', '<div class="legend"><span><i style="background:#b04a4a"></i>원본에만 있음</span><span><i style="background:#3f4a5a"></i>결과에만 있음</span></div>');
   } else st.innerHTML = `<div class="split">${pg(sk, '원본', true)}${rendered ? pg('render', '결과', false) : pg(sk, '결과 없음', false, norender)}</div>`;
   st.style.width = (split ? w * 2 + 12 : w) + 'px';
   $('#opacityCtl').hidden = S.view !== 'overlay';

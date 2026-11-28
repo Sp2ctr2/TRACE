@@ -186,24 +186,41 @@
       return null;
     }
 
-    // text that wraps over several lines (re-typeset styles): one baseline per line.  All text directly in
-    // one element has one font, so its baseline lies a fixed distance below the top of its glyph boxes; that
-    // distance is read on the element's last line, where the baseline probe sits.
-    const lineOff = new Map();
-    function offOf(el) {
-      if (lineOff.has(el)) return lineOff.get(el);
-      const b = BL.get(el); let best = null, h = 0;
+    // text that wraps over several lines (re-typeset styles), or whose element's baseline probe sits on
+    // another line (its last line holds only child elements): each glyph on the baseline of its own line.
+    // The baseline lies a fixed distance below the top of a glyph box for a given font: measured once per
+    // font on a probe outside the page.  Single-line elements (the original layout) keep the probe baseline.
+    const elMode = new Map(), fontOff = new Map();
+    function perLine(run) {
+      const el = run.el;
+      if (elMode.has(el)) return elMode.get(el);
+      const b = BL.get(el); let lo = Infinity, hi = -Infinity, h = 0, on = false;
       for (const r of runs) {
         if (r.el !== el) continue;
-        for (const c of r.chars) { h = Math.max(h, c[4] - c[3]); if (c[3] - 1 <= b && b <= c[4] + 1 && (!best || c[3] > best[3])) best = c; }
+        for (const c of r.chars) {
+          if (c[3] < lo) lo = c[3]; if (c[3] > hi) hi = c[3]; h = Math.max(h, c[4] - c[3]);
+          if (c[3] - 1 <= b && b <= c[4] + 1) on = true;
+        }
       }
-      const o = best ? b - best[3] : 0.82 * h;
-      lineOff.set(el, o); return o;
+      const m = hi - lo > 0.5 * h || !on;
+      elMode.set(el, m); return m;
     }
-    function multiline(run) {
-      const c0 = run.chars[0]; let lo = c0[3], hi = c0[3];
-      for (const c of run.chars) { if (c[3] < lo) lo = c[3]; if (c[3] > hi) hi = c[3]; }
-      return hi - lo > 0.5 * (c0[4] - c0[3]);
+    function offOf(ch, st, z) {
+      const key = `${st.fontStyle}|${st.fontWeight}|${st.fontSize}|${st.fontFamily}|${ch}`;
+      let o = fontOff.get(key);
+      if (o === undefined) {
+        const d = document.createElement('div');
+        d.style.cssText = 'position:absolute;left:-9999px;top:0;white-space:nowrap;line-height:normal;letter-spacing:0';
+        const s = document.createElement('span');
+        s.style.fontStyle = st.fontStyle; s.style.fontWeight = st.fontWeight; s.style.fontSize = st.fontSize; s.style.fontFamily = st.fontFamily;
+        const t = document.createTextNode(ch); s.appendChild(t);
+        const p = document.createElement('span'); p.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+        s.appendChild(p); d.appendChild(s); document.body.appendChild(d);
+        const rg = document.createRange(); rg.setStart(t, 0); rg.setEnd(t, t.length);
+        o = p.getBoundingClientRect().top - rg.getBoundingClientRect().top;
+        d.remove(); fontOff.set(key, o);
+      }
+      return o * z;
     }
 
     function drawText(run) {
@@ -215,8 +232,8 @@
       const sw = px(st.webkitTextStrokeWidth) * z;
       ctx.fillStyle = st.color; ctx.strokeStyle = st.webkitTextStrokeColor || st.color; ctx.lineWidth = sw;
       ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
-      if (run.chars.length > 1 && multiline(run)) {
-        const o = offOf(el), lines = [];
+      if (perLine(run)) {
+        const o = offOf(/[\uac00-\ud7a3]/.test(run.chars[0][0]) ? '\uac00' : 'x', st, z), lines = [];
         for (const ch of run.chars) {
           const b = Math.round((ch[3] + o) * k) / k;
           let L = lines[lines.length - 1];
@@ -278,9 +295,12 @@
       if (shown && st.outlineStyle && st.outlineStyle !== 'none' && px(st.outlineWidth)) {
         const zz = zoomOf(el, sec, zc), w = px(st.outlineWidth) * zz, o = px(st.outlineOffset) * zz;
         ctx.fillStyle = st.outlineColor;
-        const x0 = r.left - o - w, y0 = r.top - o - w, x1 = r.right + o + w, y1 = r.bottom + o + w;
-        ctx.fillRect(x0, y0, x1 - x0, w); ctx.fillRect(x0, y1 - w, x1 - x0, w);
-        ctx.fillRect(x0, y0, w, y1 - y0); ctx.fillRect(x1 - w, y0, w, y1 - y0);
+        const fr = el.getClientRects();                // an inline box broken over lines: one outline per piece
+        for (const q of (fr.length > 1 ? fr : [r])) {
+          const x0 = q.left - o - w, y0 = q.top - o - w, x1 = q.right + o + w, y1 = q.bottom + o + w;
+          ctx.fillRect(x0, y0, x1 - x0, w); ctx.fillRect(x0, y1 - w, x1 - x0, w);
+          ctx.fillRect(x0, y0, w, y1 - y0); ctx.fillRect(x1 - w, y0, w, y1 - y0);
+        }
       }
     }
     paintEl(sec);

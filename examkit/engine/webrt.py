@@ -246,7 +246,7 @@ def _allpy(d, log, show, env=None):
     if rc: log.write(out); log.flush(); raise StepFail(1)
     if show:
         for l in out.split('\n'):
-            if l.startswith('[p'): log.write(l + '\n')
+            if l.startswith('[p') or l.startswith('[reflow]'): log.write(l + '\n')
         log.flush()
 
 
@@ -257,11 +257,22 @@ class StepFail(Exception):
 class Cancelled(Exception): pass
 
 
+def _reflow(d):
+    """the re-typeset style of exam d (config "style"), or None (original layout)"""
+    rc, out = inproc(None, (), d, code='import reflow;print(reflow.style_of(reflow.config(__import__("os").environ["EXAM"])) or "")')
+    return out.strip() or None
+
+
 async def fit(d, pdf, log, job=None):
     """engine/fit.js: all.py -> raw render -> opt2.py -> render -> 3 x (measure.py, all.py, render)
-    -> measure.py -> all.py -> final render + PDF"""
+    -> measure.py -> all.py -> final render + PDF.  A re-typeset style: all.py -> final render + PDF"""
     T = {}
     def t(k, t0): T[k] = T.get(k, 0) + time.time() - t0
+    if _reflow(d):
+        t0 = time.time(); _allpy(d, log, True); t('html', t0)
+        await tick(job); t0 = time.time(); jpgs = await render(d, 'render', pdf=pdf); t('pdf', t0)
+        log.write('(시간: ' + ' · '.join(f'{k} {v:.1f}s' for k, v in T.items()) + ')\n')
+        return jpgs
     t0 = time.time(); _allpy(d, log, True); t('html', t0)
     await tick(job); t0 = time.time(); await render(d, 'raw'); t('render', t0)
     t0 = time.time(); rc, out = inproc('opt2.py', (), d); t('opt2', t0); log.write(out); log.flush()
@@ -322,6 +333,9 @@ async def do_build(d, log, args=(), job=None):
     for i, b in enumerate(jpgs or [], 1): open(f'{d}/out/{name}-{str(i).zfill(w)}.jpg', 'wb').write(b)
     log.write(f'PDF: {pdf}\n──────── QA ────────\n'); log.flush()
     await tick(job)
+    st = _reflow(d)
+    if st:
+        log.write(f"재조판 양식 '{st}' — 원본 대조 QA 없음 (원본 양식에서 QA). 내용 검수: {d}/doc.json\n"); return 0
     rc, _ = inproc('qa.py', (), d, out=log)
     if rc == 0: log.write('QA PASS\n'); return 0
     log.write(f'QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: {d}/qa_report.txt, 줄 비교: {d}/qa_lines.png)\n'); return 1

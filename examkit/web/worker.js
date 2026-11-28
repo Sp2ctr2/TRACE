@@ -100,6 +100,7 @@ async function init(b, A) {
   Promise.all(core).then(() => prefetchLater()).catch(() => {});
   const T = {}; const t0 = performance.now(); const lap = (k) => { T[k] = Math.round(performance.now() - t0); };
   py = await loadPyodide({ indexURL: PYO }); lap('python');
+  const rest = laterReady(); rest.catch(() => {});      // installs while the engine starts (its downloads are on)
   say('examkit 엔진 준비 중', 70);
   py.unpackArchive(await zipP, 'zip', { extractDir: '/kit' }); lap('engine');
   say('저장된 시험 불러오는 중', 85);
@@ -111,7 +112,7 @@ async function init(b, A) {
   say('준비 완료', 100);
   readyResolve();
   postMessage({ type: 'ready', timing: T });
-  laterReady().then(() => { lap('full'); postMessage({ type: 'full', timing: T }); }, (e) => postMessage({ type: 'full', error: String(e && e.message || e) }));
+  rest.then(() => { lap('full'); postMessage({ type: 'full', timing: T }); }, (e) => postMessage({ type: 'full', error: String(e && e.message || e) }));
 }
 
 /* requests that need numpy / OpenCV / Pillow (images, jobs, page sources) wait for them; a request that

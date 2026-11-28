@@ -66,6 +66,28 @@
     }
   }
 
+  // a box with rounded corners (one radius, the same solid border all round, or none): background + border.
+  // false: not such a box (drawn the square way)
+  function roundBox(ctx, r, st, rad, z) {
+    const w = px(st.borderTopWidth) * z;
+    const sides = ['Top', 'Right', 'Bottom', 'Left'];
+    const same = sides.every((s) => px(st['border' + s + 'Width']) * z === w && st['border' + s + 'Style'] === st.borderTopStyle
+      && st['border' + s + 'Color'] === st.borderTopColor);
+    if (w > 0 && (!same || st.borderTopStyle !== 'solid')) return false;
+    const R = Math.min(rad, r.width / 2, r.height / 2);
+    const path = (x0, y0, x1, y1, q) => {
+      ctx.beginPath(); ctx.moveTo(x0 + q, y0); ctx.lineTo(x1 - q, y0); ctx.arcTo(x1, y0, x1, y0 + q, q);
+      ctx.lineTo(x1, y1 - q); ctx.arcTo(x1, y1, x1 - q, y1, q); ctx.lineTo(x0 + q, y1); ctx.arcTo(x0, y1, x0, y1 - q, q);
+      ctx.lineTo(x0, y0 + q); ctx.arcTo(x0, y0, x0 + q, y0, q); ctx.closePath();
+    };
+    if (visible(st.backgroundColor)) { ctx.fillStyle = st.backgroundColor; path(r.left, r.top, r.right, r.bottom, R); ctx.fill(); }
+    if (w > 0) {
+      ctx.strokeStyle = st.borderTopColor; ctx.lineWidth = w;
+      path(r.left + w / 2, r.top + w / 2, r.right - w / 2, r.bottom - w / 2, Math.max(0, R - w / 2)); ctx.stroke();
+    }
+    return true;
+  }
+
   function drawSvg(ctx, svg, r) {
     const vb = svg.viewBox && svg.viewBox.baseVal;
     const W = r.width, H = r.height; if (!W || !H) return;
@@ -164,16 +186,56 @@
       return null;
     }
 
+    // text that wraps over several lines (re-typeset styles): one baseline per line.  All text directly in
+    // one element has one font, so its baseline lies a fixed distance below the top of its glyph boxes; that
+    // distance is read on the element's last line, where the baseline probe sits.
+    const lineOff = new Map();
+    function offOf(el) {
+      if (lineOff.has(el)) return lineOff.get(el);
+      const b = BL.get(el); let best = null, h = 0;
+      for (const r of runs) {
+        if (r.el !== el) continue;
+        for (const c of r.chars) { h = Math.max(h, c[4] - c[3]); if (c[3] - 1 <= b && b <= c[4] + 1 && (!best || c[3] > best[3])) best = c; }
+      }
+      const o = best ? b - best[3] : 0.82 * h;
+      lineOff.set(el, o); return o;
+    }
+    function multiline(run) {
+      const c0 = run.chars[0]; let lo = c0[3], hi = c0[3];
+      for (const c of run.chars) { if (c[3] < lo) lo = c[3]; if (c[3] > hi) hi = c[3]; }
+      return hi - lo > 0.5 * (c0[4] - c0[3]);
+    }
+
     function drawText(run) {
       const el = run.el, st = cs(el);
       if (st.visibility === 'hidden' || st.opacity === '0') return;
       const z = zoomOf(el, sec, zc), sx = sxOf(el, sec, sc);
       const size = px(st.fontSize) * z;
       ctx.font = `${st.fontStyle} ${st.fontWeight} ${size}px ${st.fontFamily}`;
-      const bl = Math.round(BL.get(el) * k) / k;      // browsers put the baseline on a whole device pixel
       const sw = px(st.webkitTextStrokeWidth) * z;
       ctx.fillStyle = st.color; ctx.strokeStyle = st.webkitTextStrokeColor || st.color; ctx.lineWidth = sw;
       ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+      if (run.chars.length > 1 && multiline(run)) {
+        const o = offOf(el), lines = [];
+        for (const ch of run.chars) {
+          const b = Math.round((ch[3] + o) * k) / k;
+          let L = lines[lines.length - 1];
+          if (!L || Math.abs(L.bl - b) > 0.5 * (ch[4] - ch[3])) { L = { bl: b, l: ch[1], r: ch[2] }; lines.push(L); }
+          L.r = ch[2];
+          ctx.save(); ctx.translate(ch[1], L.bl); if (sx !== 1) ctx.scale(sx, 1);
+          ctx.fillText(ch[0], 0, 0); if (sw > 0) ctx.strokeText(ch[0], 0, 0);
+          ctx.restore();
+        }
+        const d = decoOf(el);
+        if (d) {
+          const ds = d.st; const th = (px(ds.textDecorationThickness) || Math.max(1, size / 16)) * zoomOf(d.el, sec, zc);
+          const off = px(ds.textUnderlineOffset) * zoomOf(d.el, sec, zc);
+          ctx.fillStyle = ds.textDecorationColor || st.color;
+          for (const L of lines) ctx.fillRect(L.l, L.bl + off, L.r - L.l, th);
+        }
+        return;
+      }
+      const bl = Math.round(BL.get(el) * k) / k;      // browsers put the baseline on a whole device pixel
       for (const [c, l] of run.chars) {
         ctx.save(); ctx.translate(l, bl); if (sx !== 1) ctx.scale(sx, 1);
         ctx.fillText(c, 0, 0); if (sw > 0) ctx.strokeText(c, 0, 0);
@@ -197,9 +259,13 @@
       const shown = st.visibility !== 'hidden' && st.opacity !== '0';
       if (tag === 'svg') { if (shown) drawSvg(ctx, el, r); return; }
       if (shown && (r.width || r.height)) {
-        if (visible(st.backgroundColor)) { ctx.fillStyle = st.backgroundColor; ctx.fillRect(r.left, r.top, r.width, r.height); }
-        const coll = (tag === 'td' || tag === 'th') && el.closest('table') && cs(el.closest('table')).borderCollapse === 'collapse';
-        drawBorders(ctx, el, r, st, coll, zoomOf(el, sec, zc));
+        const rad = px(st.borderTopLeftRadius) * zoomOf(el, sec, zc);
+        if (rad > 0 && roundBox(ctx, r, st, rad, zoomOf(el, sec, zc))) { /* rounded box drawn */ }
+        else {
+          if (visible(st.backgroundColor)) { ctx.fillStyle = st.backgroundColor; ctx.fillRect(r.left, r.top, r.width, r.height); }
+          const coll = (tag === 'td' || tag === 'th') && el.closest('table') && cs(el.closest('table')).borderCollapse === 'collapse';
+          drawBorders(ctx, el, r, st, coll, zoomOf(el, sec, zc));
+        }
         if (tag === 'img' && el.complete && el.naturalWidth) ctx.drawImage(el, r.left, r.top, r.width, r.height);
       }
       const clip = st.overflow === 'hidden' && el !== sec && tag !== 'td';

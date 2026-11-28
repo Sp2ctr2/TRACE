@@ -167,6 +167,21 @@ def items(doc):
 
 
 # ================================================================== text rules
+@rule('T00', '선지 칸 나누기')
+def r_choice_cells(doc, rep):
+    """{tab=a/b} line from ek layout (choices side by side) read as one string: ' ¦ ' before the choice
+    numbers that start the later cells, so each choice is placed at its own column"""
+    for ln in doc.body():
+        m = re.search(r'\btab=([\d./]+)', ln.flags)
+        if not m or '¦' in ln.text: continue
+        k = len(m.group(1).split('/'))
+        pos = [i.start() for i in re.finditer(r'[①-⑩]', ln.text) if i.start() > 0]
+        if len(pos) < k: continue
+        t = ln.text
+        for p_ in sorted(pos[:k], reverse=True): t = t[:p_].rstrip() + ' ¦ ' + t[p_:].lstrip()
+        set_text(rep, ln, t, '선지 칸')
+
+
 @rule('T01', '공백 정리')
 def r_spaces(doc, rep):
     for ln in doc.body(draft=True):

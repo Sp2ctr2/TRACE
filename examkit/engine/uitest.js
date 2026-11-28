@@ -1,0 +1,80 @@
+// End-to-end UI test in real browsers.   usage: ek uitest [chromium firefox webkit]
+// 1. builds a synthetic scanned-PDF exam with `ek selftest pdfscan` (gives a PDF + reviewed text)
+// 2. starts `ek ui` on a temporary work folder
+// 3. per browser: new exam -> upload PDF -> ★ 자동 (stops for review) -> paste reviewed text/layout in
+//    the editor -> preview -> settings (answers, points, essay, answer page) -> build -> QA PASS ->
+//    outputs (2 pages); fails on any page error / console error.  Screenshots in <work>/shots.
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs'), path = require('path'), os = require('os');
+const KIT = path.dirname(__dirname);
+const pw = require('./pw.js');
+const want = process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'firefox', 'webkit'];
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'examkit_uitest_'));
+const port = 8800 + Math.floor(Math.random() * 100);
+
+function log(...a) { console.log(...a); }
+(async () => {
+  log('[uitest] preparing synthetic exam …');
+  const st = spawnSync(path.join(KIT, 'ek'), ['selftest', 'pdfscan'], { env: { ...process.env, SELFTEST_DIR: path.join(work, 'st') }, encoding: 'utf8' });
+  const ST = path.join(work, 'st', 'pdfscan', 'run');
+  if (!fs.existsSync(path.join(ST, 'src', '01.pdf'))) { log(st.stdout, st.stderr); throw new Error('selftest did not produce the sample PDF'); }
+  const root = path.join(work, 'ui'); fs.mkdirSync(root); fs.mkdirSync(path.join(work, 'shots'));
+  const srv = spawn(path.join(KIT, 'ek'), ['ui', root, '--port', String(port)], { stdio: 'ignore' });
+  await new Promise((r) => setTimeout(r, 1500));
+  const results = {};
+  try {
+    for (const br of want) {
+      let b;
+      try {
+        b = br === 'chromium' ? await pw.chromium.launch({ executablePath: require('./chrome.js') }) : await pw[br].launch();
+      } catch (e) { results[br] = 'SKIP (browser not installed: ' + e.message.split('\n')[0].slice(0, 80) + ')'; continue; }
+      const p = await b.newPage({ viewport: { width: 1600, height: 960 } });
+      const errs = [];
+      p.on('pageerror', (e) => errs.push(e.message));
+      p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(m.text()); });
+      p.on('response', (r) => { if (r.status() >= 400) errs.push(`HTTP ${r.status()} ${decodeURIComponent(r.url()).replace(/^https?:\/\/[^/]+/, '')}`); });
+      const shot = (n) => p.screenshot({ path: path.join(work, 'shots', `${br}-${n}.png`) });
+      const waitJob = async (ms) => {
+        await p.waitForTimeout(900);
+        await p.waitForFunction(() => !document.querySelector('#logDot').classList.contains('run') || /종료|완료/.test(document.querySelector('#logTitle').textContent), null, { timeout: ms });
+        await p.waitForTimeout(1500); return p.textContent('#logTitle');
+      };
+      try {
+        await p.goto(`http://127.0.0.1:${port}/`); await p.waitForTimeout(1000);
+        await p.click('#newExamBtn');
+        await p.fill('#newForm input[name=name]', 'uitest-' + br);
+        await p.fill('#newForm input[name=title]', 'UI 테스트 ' + br);
+        await p.selectOption('#newProfile', 'scan-a4');
+        await p.click('#newForm button[value=ok]'); await p.waitForTimeout(1200);
+        await p.setInputFiles('#fileSrc', path.join(ST, 'src', '01.pdf')); await p.waitForTimeout(1500); await shot(1);
+        await p.click('#pipeline .step.auto');
+        const a = await waitJob(300000); if (!/종료 \(2\)|완료/.test(a)) throw new Error('auto: ' + a);
+        await p.click('[data-tab=edit]'); await p.waitForTimeout(1500);
+        await p.fill('#code', fs.readFileSync(path.join(ST, 'c', 'p1.txt'), 'utf8')); await p.click('#saveBtn'); await p.waitForTimeout(800);
+        await p.click('#fileSeg [data-f=page]'); await p.waitForTimeout(800);
+        await p.fill('#code', fs.readFileSync(path.join(ST, 'p1.py'), 'utf8')); await p.click('#saveBtn'); await p.waitForTimeout(800);
+        await p.click('#fileSeg [data-f=text]'); await p.waitForTimeout(800);
+        await p.click('#previewBtn'); const q = await waitJob(120000); if (!/완료/.test(q)) throw new Error('preview: ' + q);
+        await p.click('#viewMode [data-v=overlay]'); await p.waitForTimeout(1200); await shot(2);
+        await p.click('[data-tab=cfg]'); await p.waitForTimeout(1000);
+        await p.fill('#cfgForm [name=answers]', '2, 4, 2, 3'); await p.fill('#cfgForm [name=points]', '3, 4, 3, 2');
+        await p.selectOption('#cfgForm [name=answer_style]', 'circle');
+        await p.fill('#cfgForm [name=essay]', '## 서술형 1\n(1) $x=2$ 또는 $x=3$');
+        await p.fill('#cfgForm [name=essay_points]', '88'); await p.check('#cfgForm [name=answerpage]');
+        await p.click('#cfgForm button[type=submit]'); await p.waitForTimeout(1500);
+        await p.click('#pipeline [data-step=build]'); const bl = await waitJob(400000); if (!/완료/.test(bl)) throw new Error('build: ' + bl);
+        await p.click('[data-tab=qa]'); await p.waitForTimeout(1200); await shot(3);
+        const head = (await p.textContent('#qaHead')).trim(); if (!head.includes('통과')) throw new Error('QA: ' + head);
+        await p.click('[data-tab=out]'); await p.waitForTimeout(1500); await shot(4);
+        const n = await p.$$eval('#jpgThumbs .thumb', (x) => x.length); if (n !== 2) throw new Error('expected 2 output pages, got ' + n);
+        if (errs.length) throw new Error('browser errors: ' + errs.join(' | '));
+        results[br] = 'PASS';
+      } catch (e) { results[br] = 'FAIL ' + e.message; await shot('fail'); }
+      await b.close();
+    }
+  } finally { srv.kill(); }
+  for (const [k, v] of Object.entries(results)) log(`  ${k.padEnd(9)} ${v}`);
+  const ok = Object.values(results).some((v) => v === 'PASS') && !Object.values(results).some((v) => v.startsWith('FAIL'));
+  log(`UITEST ${ok ? 'PASS' : 'FAIL'}  (screenshots: ${path.join(work, 'shots')})`);
+  process.exit(ok ? 0 : 1);
+})().catch((e) => { console.error(e); process.exit(1); });

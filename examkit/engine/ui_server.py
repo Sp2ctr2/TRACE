@@ -15,6 +15,8 @@ HOST = args[args.index('--host') + 1] if '--host' in args else '127.0.0.1'
 pos = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or not args[i - 1].startswith('--'))]
 ROOT = os.path.abspath(pos[0] if pos else os.environ.get('EXAMKIT_WORK', os.path.join(os.getcwd(), 'WORK')))
 os.makedirs(ROOT, exist_ok=True)
+PLACEHOLDER = ('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="560" viewBox="0 0 400 560"><rect width="400" height="560" fill="#eef0f4"/>'
+               '<text x="200" y="290" font-size="22" text-anchor="middle" fill="#8a93a5" font-family="sans-serif">준비 중…</text></svg>').encode()
 STEPS = {'rewarp', 'warp', 'dewarp', 'layout', 'ocr', 'quick', 'build', 'qa', 'auto', 'check', 'fontfit', 'grid'}
 JOBS = {}; JLOCK = threading.Lock()
 NAME_RE = re.compile(r'^[\w가-힣][\w가-힣 .()\-]{0,60}$')
@@ -281,7 +283,10 @@ class H(BaseHTTPRequestHandler):
         if k == 'run' and m == 'POST':
             j = self.json_body(); job = run_job(name, j.get('step'), j.get('args', []))
             return self.send(200, job_view(job))
-        if k == 'img': return self.send(200, image(d, q.get('kind', 'scan'), int(q.get('n', 1)), int(q.get('w', 0) or 0)), 'image/jpeg')
+        if k == 'img':
+            try: return self.send(200, image(d, q.get('kind', 'scan'), int(q.get('n', 1)), int(q.get('w', 0) or 0)), 'image/jpeg')
+            except FileNotFoundError:          # being rewritten by a running job, or not made yet: placeholder, not an error
+                return self.send(200, PLACEHOLDER, 'image/svg+xml', {'X-Missing': '1'})
         if k == 'file':
             p = safe_path(d, q['path'])
             if not re.search(r'\.(pdf|jpe?g|png|txt|json)$', p, re.I): raise PermissionError(q['path'])

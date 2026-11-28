@@ -407,9 +407,10 @@ def _trace(ink, x, y, step, gap=3):
 
 
 def ring_glyphs(b):
-    """circled characters of the band (①, ⓐ, ㉠, Ⓐ ...) -> [(x0, x1, ring height, inside)]: inside = the
-    glyph in the ring, ring removed, tight crop on white.  Found by the ring's inner edge: a round hole at text
-    size with something in it (the ring itself often touches the next letter, a tilde or an underline)"""
+    """circled characters of the band (①, ⓐ, ㉠, Ⓐ ...) -> [(x0, x1, ring height, inside, hough)]: inside = the
+    glyph in the ring, ring removed, tight crop on white, found by Hough.  Found by the ring's inner edge (a round hole at
+    text size with something in it: the ring itself often touches the next letter, a tilde or an underline),
+    and, for rings too thin to be whole, as circles of inked outline standing free (Hough)"""
     rows = (b < 140).sum(1)
     if rows.max() < 3: return []
     on = np.where(rows >= 0.15 * rows.max())[0]; xh = on[-1] - on[0] + 1
@@ -417,7 +418,45 @@ def ring_glyphs(b):
     for thr in (170, 140):                              # thin rings in photos are only whole at the lighter level
         cs, hier = cv2.findContours((b < thr).astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
         if hier is not None: out = _rings(b, cs, hier, xh, out)
+    on = np.where(rows >= 0.05 * rows.max())[0]; ext = on[-1] - on[0] + 1        # ascenders to descenders
+    cs = cv2.HoughCircles(cv2.GaussianBlur(b, (3, 3), 0.8), cv2.HOUGH_GRADIENT, dp=1, minDist=max(4, int(0.6 * ext)),
+                          param1=120, param2=12, minRadius=max(4, int(0.38 * ext)), maxRadius=max(5, int(0.6 * ext)))
+    for cx, cy, r in (cs[0] if cs is not None else []):
+        if any(cx - r < q[1] and q[0] < cx + r for q in out): continue
+        on_, off = _circle_ink(b, cx, cy, r)
+        if on_ < 0.85 or off > 0.15: continue
+        g = _inside(b, int(cx - r), int(cy - r), int(2 * r), int(2 * r), lambda m: cv2.circle(m, (int(round(cx)), int(round(cy))), int(0.78 * r), 1, -1))
+        if g is not None: out.append((int(cx - r - 1), int(cx + r + 1), int(2 * r + 2), g, True))
     return sorted(out, key=lambda r: r[0])
+
+
+def _circle_ink(b, cx, cy, r):
+    """share of a circle's outline (within 1 px) that is inked, and of the circle 4 px outside it"""
+    h, w = b.shape
+    t = np.linspace(0, 2 * np.pi, 72, endpoint=False); best = 0.0
+    for rr in (r - 1, r, r + 1):
+        xs = np.round(cx + rr * np.cos(t)).astype(int); ys = np.round(cy + rr * np.sin(t)).astype(int)
+        on = np.zeros(len(t), bool)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                on |= b[np.clip(ys + dy, 0, h - 1), np.clip(xs + dx, 0, w - 1)] < 175
+        best = max(best, float(on.mean()))
+    xo = np.clip(np.round(cx + (r + 4) * np.cos(t)).astype(int), 0, w - 1); yo = np.clip(np.round(cy + (r + 4) * np.sin(t)).astype(int), 0, h - 1)
+    return best, float((b[yo, xo] < 175).mean())
+
+
+def _inside(b, x, y, w, hh, draw):
+    """the glyph inside a ring (mask drawn by draw(mask)) -> tight crop on white, or None: empty (o, O, 0, ㅇ),
+    a speck, or off-centre (what is left of the walls of ㅁ / ㅇ: a character sits in the middle of its ring)"""
+    m = np.zeros(b.shape, np.uint8); draw(m)
+    x, y = max(0, x), max(0, y)
+    inner = np.where(m > 0, b, 255).astype(np.uint8)[y:y + hh, x:x + w]
+    if not inner.size or (inner < 140).mean() < 0.04: return None
+    ys, xs = np.where(inner < 150)
+    g = inner[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    if g.shape[0] < 0.3 * hh: return None
+    if abs((xs.min() + xs.max()) / 2 - w / 2) > 0.2 * w or abs((ys.min() + ys.max()) / 2 - hh / 2) > 0.2 * hh: return None
+    return np.where(g > 190, 255, g).astype(np.uint8)
 
 
 def _rings(b, cs, hier, xh, out):
@@ -432,19 +471,13 @@ def _rings(b, cs, hier, xh, out):
         pts = np.vstack([np.linspace(hp[i], hp[(i + 1) % len(hp)], 6, endpoint=False) for i in range(len(hp))])
         r = np.hypot(pts[:, 0] - x - w / 2, pts[:, 1] - y - hh / 2)       # as far from the centre (not ㅁ ㅂ ㅇ)
         if r.std() > 0.09 * r.mean(): continue
-        if any(x < r[1] and r[0] < x + w for r in out): continue           # a second hole of the same ring
+        if any(x < q[1] and q[0] < x + w for q in out): continue           # a second hole of the same ring
         cx, cy = x + w / 2, y + hh / 2                                     # the ring's inside, shrunk off its edge
         small = np.round((hull.reshape(-1, 2) - (cx, cy)) * SHRINK + (cx, cy)).astype(np.int32)
-        m = np.zeros(b.shape, np.uint8); cv2.fillPoly(m, [small], 1)
-        inner = np.where(m > 0, b, 255).astype(np.uint8)[y:y + hh, x:x + w]
-        if (inner < 140).mean() < 0.04: continue                           # empty: o, O, 0, ㅇ, D
-        ys, xs = np.where(inner < 150)
-        g = inner[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-        if g.shape[0] < 0.3 * hh: continue                                 # a speck, not a character
-        if abs((xs.min() + xs.max()) / 2 - w / 2) > 0.2 * w or abs((ys.min() + ys.max()) / 2 - hh / 2) > 0.2 * hh: continue
-        # (a character sits in the middle of its ring; what is left of the walls of ㅁ / ㅇ does not)
+        g = _inside(b, x, y, w, hh, lambda m: cv2.fillPoly(m, [small], 1))
+        if g is None: continue
         t = max(1, int(round(0.08 * hh)))                                  # ring stroke around the hole
-        out.append((int(x - t), int(x + w + t), int(hh + 2 * t), np.where(g > 190, 255, g).astype(np.uint8)))
+        out.append((int(x - t), int(x + w + t), int(hh + 2 * t), g, False))
     return out
 
 
@@ -454,7 +487,7 @@ def read_rings(rg, ppocr):
     if not rg: return []
     H = max(int(round(1.25 * r[2])) for r in rg)
     tiles, spans, x = [], [], 0
-    for x0, x1, hh, g in rg:
+    for x0, x1, hh, g, _ in rg:
         gh, gw = g.shape
         if gh > H: g = cv2.resize(g, (max(1, gw * H // gh), H), interpolation=cv2.INTER_AREA); gh, gw = g.shape
         gap = max(4, gh)
@@ -498,7 +531,8 @@ def place_rings(ch, rg, rr):
     han = sum('가' <= q[1] <= '힣' for q in ch) > sum(q[1].isascii() and q[1].isalpha() for q in ch)
     vis = [q for q in ch if q[1].strip()]
     gaps = np.diff([q[0] for q in vis]); mg = float(np.median(gaps)) if len(gaps) else 30.0
-    for (x0, x1, hh, g), alts in zip(rg, rr):
+    for (x0, x1, hh, g, hough), alts in zip(rg, rr):
+        if hough and not han: continue                  # free-standing circles in Latin text: o e a d .. too
         before = [q for q in vis if q[0] < x0]
         ref = han and bool(before) and (x0 - before[-1][0] < 2.5 * mg or bool(CIRCLED_RE.match(before[-1][1]))) \
             and not (alts and alts[0][0] in '12345' and alts[0][1] > 0.8)

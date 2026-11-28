@@ -124,10 +124,10 @@ def font_style(name, flags=0):
 
 class Ch:
     __slots__ = ('c', 'x0', 'y0', 'x1', 'y1', 'ox', 'oy', 'size', 'font', 'sans', 'bold', 'italic', 'alias', 'color',
-                 'sp', 't3', 'ul', 'bx', 'used')
+                 'sp', 't3', 'ul', 'bx', 'used', 'pseudo')
 
     def __init__(self, **k):
-        self.ul = self.bx = self.used = False
+        self.ul = self.bx = self.used = self.pseudo = False
         for a, v in k.items(): setattr(self, a, v)
 
     @property
@@ -156,6 +156,14 @@ def page_chars(page, s, gray, whites=()):
     """visible characters of the page in scan px (space characters only mark the next character .sp)"""
     try: tr = page.get_texttrace()
     except Exception: tr = []
+    # font sizes as the text matrix makes them (the trace gives the font's own size)
+    sizes = {}
+    try:
+        for b in page.get_text('rawdict')['blocks']:
+            for l in b.get('lines', ()):
+                for spn in l['spans']:
+                    for ch in spn['chars']: sizes[(ch['c'], round(ch['origin'][0]), round(ch['origin'][1]))] = spn['size'] * s
+    except Exception: pass
     out = []; H, W = gray.shape
     sp = False; prev = None
     for spn in tr:
@@ -164,7 +172,6 @@ def page_chars(page, s, gray, whites=()):
         if abs(dy) > 0.02 or dx < 0 or spn.get('wmode'): continue      # rotated / vertical text: not body text
         fn = font_name(spn['font']); t3 = fn.startswith('Type3')
         sans, bold, italic, alias = font_style(fn, spn.get('flags', 0))
-        ad = (spn.get('ascender') or 0) - (spn.get('descender') or 0)
         seq = spn.get('seqno', 0)
         bb = spn['bbox']
         if any(ws > seq and bb[0] * s >= a - 1 and bb[1] * s >= b - 1 and bb[2] * s <= c + 1 and bb[3] * s <= d + 1 for (ws, a, b, c, d) in whites):
@@ -176,7 +183,7 @@ def page_chars(page, s, gray, whites=()):
             if prev is not None and (abs(oy - prev[1]) > 0.5 * spn['size'] * s or ox < prev[0] - 2): sp = False
             if not c or c.isspace() or c in '\u00a0\u3000\u200b\ufeff': sp = True; prev = (ox, oy); continue
             x0, y0, x1, y1 = (v * s for v in cb)
-            size = ((y1 - y0) / ad if 0.6 < ad < 1.6 and y1 > y0 else spn['size'] * s)
+            size = sizes.get((c, round(org[0]), round(org[1]))) or spn['size'] * s
             # drawn? (clipped text, white text): ink in the render
             a = int(max(0, x0 + 0.12 * (x1 - x0))); bx_ = int(min(W, x1 - 0.12 * (x1 - x0)) + 1)
             t_ = int(max(0, oy - 0.8 * size)); bt = int(min(H, oy + 0.2 * size) + 1)
@@ -187,13 +194,14 @@ def page_chars(page, s, gray, whites=()):
     # fake bold / stroked copies: the same character drawn twice at the same place -> once (a real font first)
     out.sort(key=lambda c: c.t3)
     keep = []; seen = {}
+    q = 4.0
     for c in out:
-        q = max(2.0, 0.25 * c.size)
         k = (c.c, int(c.ox // q), int(c.oy // q)); dup = None
+        tol = max(2.0, 0.2 * c.size)
         for dxk in (-1, 0, 1):
             for dyk in (-1, 0, 1):
                 for o in seen.get((k[0], k[1] + dxk, k[2] + dyk), ()):
-                    if abs(o.ox - c.ox) < q and abs(o.oy - c.oy) < q: dup = o
+                    if abs(o.ox - c.ox) < tol and abs(o.oy - c.oy) < tol: dup = o
         if dup is not None:
             if not c.t3 and dup.t3: pass
             dup.sp = dup.sp or c.sp
@@ -625,6 +633,24 @@ def mark_inline(P):
     for g in hs:
         if g.used or not (20 < g.len < 0.6 * PW and P.head < g.pos < P.foot): continue
         if any((abs(x - g.a) < 4 or abs(x - g.b) < 4) and a - 3 <= g.pos <= b + 3 for x, a, b in sides): continue
+        # a blank inside a line of text ("because ________ ." / a label on it): underlined space in the text
+        row = [c for c in bych[np.searchsorted(oys, g.pos - 60):np.searchsorted(oys, g.pos + 2)]
+               if -0.35 * c.size <= g.pos - c.oy <= 0.5 * c.size and not c.pseudo]
+        inside = sorted((c for c in row if g.a - 2 <= c.xc <= g.b + 2), key=lambda c: c.x0)
+        left = [c for c in row if c.x1 <= g.a + 4 and c.x1 > g.a - 3 * c.size]
+        right = [c for c in row if c.x0 >= g.b - 4 and c.x0 < g.b + 3 * c.size]
+        if (left or inside) and (right or inside) and (left or right):
+            ref = (inside or left or right)[0]; e = ref.size
+            xs = [g.a] + [v for c in inside for v in (c.x0, c.x1)] + [g.b]
+            for a, b in zip(xs[::2], xs[1::2]):
+                k = int(round((b - a) / e))
+                for j in range(k):
+                    x0 = a + (b - a) * j / k
+                    P.chars.append(Ch(c='\u3000', x0=x0, y0=ref.y0, x1=x0 + (b - a) / k, y1=ref.y1, ox=x0, oy=ref.oy, size=ref.size,
+                                      font=ref.font, sans=ref.sans, bold=False, italic=False, alias=ref.alias, color=ref.color,
+                                      sp=False, t3=False, ul=True, pseudo=True))
+            for c in inside: c.ul = True
+            g.used = 'ul'; continue
         P.blanks.append(g); g.used = 'blank'
 
 
@@ -797,7 +823,8 @@ class Writer:
         """furniture text: at the PDF's place, width (fitted), size, weight and colour"""
         e = em(fr); size = e / FS
         sans = sum(c.sans for c in fr) * 2 > len(fr); bold = sum(c.bold for c in fr) * 2 > len(fr)
-        cls = 'ttl2' if sans and bold else ('ft-gothic' if sans else '')
+        xb = sum(bool(re.search(r'extrabold|heavy|black|견고딕|태고딕|ultra', c.font.lower().replace(' ', ''))) for c in fr) * 2 > len(fr)
+        cls = ('ttl2' if xb else 'g') if sans and bold else ('ft-gothic' if sans else '')
         text = clean_markup(frag_text(fr)).replace('**', '')
         y = float(np.median([c.oy for c in fr])) - 0.36 * e
         x0, x1 = fr[0].x0, max(c.x1 for c in fr)
@@ -1164,7 +1191,10 @@ class Writer:
                         body = clean_markup(frag_text(cs[:k])) + '»' + frag_text(cs[k:], False)
                 if body is None:
                     body = ' ¦ '.join(texts); tabs = [f[0].x0 for f in frs[1:]]
-            if tabs and ' ¦ ' in body: fl.append('tab=' + '/'.join(_f(x) for x in tabs))
+            if tabs and ' ¦ ' in body:
+                fl.append('tab=' + '/'.join(_f(x) for x in tabs))
+                parts = frs[:-1] if '»' in body else frs
+                fl.append('tw=' + '/'.join(_f((f[-1].x1 - f[0].x0) * 1.02 + 2) for f in parts))
             if r.explicit: fl += [f'y={_f(r.yc)}', f'x={_f(r.x0)}', f'r={_f(r.x1)}']
             if body[:1] in '#%@{' and not fl: body = '{}' + body
             out.append(('{' + ','.join(fl) + '}' if fl else '') + body)
@@ -1207,8 +1237,10 @@ def build_profile(Ps, wpt, hpt, s):
         for bx in P.boxes: xs0.append(bx.x0); xs1.append(bx.x1)
         ys0.append(P.head); ys1.append(P.foot)
     x0 = min(xs0) if xs0 else 100; x1 = max(xs1) if xs1 else PW - 100
-    if o['border']: x0 = min(x0, o['border']['rect'][0]); x1 = max(x1, o['border']['rect'][2])
     o['content'] = [round(max(0, x0 - 4), 1), round(float(np.median(ys0)), 1), round(min(PW, x1 + 14), 1), round(float(max(ys1)), 1)]
+    if o['border']:                                    # framed: the text area is the frame's inside
+        r = o['border']['rect']; bw = o['border']['bw']
+        o['content'][0] = round(r[0] + bw, 1); o['content'][2] = round(r[2] - bw, 1)
     o['footer'] = []
     o['cont'] = {}
     return o

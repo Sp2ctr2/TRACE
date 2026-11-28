@@ -340,6 +340,8 @@ for n, path in enumerate(sources(), 1):
     mode = ANCHOR; note = ''
     if mode == 'scan':
         wc, ang = flat(col); wg = ink_levels(normalise(cv2.cvtColor(wc, cv2.COLOR_BGR2GRAY)))
+        for q in (f'/scan/w{n}_raw.png', f'/scan/wc{n}_raw.png'):
+            if os.path.exists(E + q): os.remove(E + q)
         cv2.imwrite(E + f'/scan/w{n}.png', wg); cv2.imwrite(E + f'/scan/wc{n}.png', wc)
         print(f'page {n}: flat scan, deskew {ang:+.1f}°'); continue
     norm = normalise(g)
@@ -365,6 +367,8 @@ for n, path in enumerate(sources(), 1):
     if res is None:
         print(f'page {n}: edge tracking failed -> check corners.json'); FAILED.append(n); continue
     mx, my, Q = res
+    for q in (f'/scan/w{n}_raw.png', f'/scan/wc{n}_raw.png'):          # a new warp invalidates an old dewarp
+        if os.path.exists(E + q): os.remove(E + q)
     cv2.imwrite(E + f'/scan/w{n}.png', ink_levels(cv2.remap(norm, mx, my, cv2.INTER_CUBIC, borderValue=255)))
     cv2.imwrite(E + f'/scan/wc{n}.png', cv2.remap(col, mx, my, cv2.INTER_CUBIC, borderValue=(255, 255, 255)))
     vis = col.copy()

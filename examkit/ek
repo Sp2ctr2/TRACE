@@ -19,6 +19,7 @@
 #   quick   <dir>              html+render only (fast preview, m*.png)
 #   check   <dir> [n]          side-by-side mine/original sheets per column (sheet{n}_{col}.png)
 #   score   <dir>              worst-matching lines
+#   ui      [work_root] [--port N]  ★ web UI (exams, upload, steps, side-by-side editor, QA, PDF)
 #   selftest                   synthetic end-to-end test on non-CNU formats (must print SELFTEST PASS)
 set -e
 KIT="$(cd "$(dirname "$0")" && pwd)"
@@ -27,6 +28,7 @@ cmd="$1"; shift || true
 if [ "$cmd" = setup ]; then bash "$KIT/setup.sh"; exit; fi
 if [ "$cmd" = profiles ]; then for f in "$KIT"/profiles/*.json; do printf '%-16s %s\n' "$(basename "$f" .json)" "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('desc',''))" "$f")"; done; exit; fi
 if [ "$cmd" = selftest ]; then exec python3 "$KIT/engine/selftest.py" "$@"; fi
+if [ "$cmd" = ui ]; then exec python3 "$KIT/engine/ui_server.py" "$@"; fi
 export EXAM="$(cd "$1" 2>/dev/null && pwd || echo "$1")"; shift || true
 export PYTHONPATH="$ENG:$EXAM"
 py() { python3 "$ENG/$1" "${@:2}"; }

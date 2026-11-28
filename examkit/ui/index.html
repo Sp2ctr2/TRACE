@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>examkit</title>
+<link rel="stylesheet" href="/vendor/fgt/400.css">
+<link rel="stylesheet" href="/vendor/fgt/700.css">
+<link rel="stylesheet" href="/vendor/fgt/800.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">ek</span><span>examkit</span></div>
+  <div class="exam-head" id="examHead"><span class="muted">시험을 선택하거나 새로 만드세요</span></div>
+  <nav class="pipeline" id="pipeline" aria-label="처리 단계"></nav>
+</header>
+
+<div class="shell">
+  <aside class="side">
+    <button class="btn primary wide" id="newExamBtn">＋ 새 시험</button>
+    <div class="side-title">시험 목록</div>
+    <ul class="exam-list" id="examList"></ul>
+    <div class="side-foot muted" id="rootInfo"></div>
+  </aside>
+
+  <main class="main">
+    <div class="tabs" id="tabs" role="tablist">
+      <button data-tab="src" class="on">원본</button>
+      <button data-tab="edit">편집</button>
+      <button data-tab="qa">검수</button>
+      <button data-tab="out">결과</button>
+      <button data-tab="cfg">설정</button>
+    </div>
+
+    <section class="panel on" id="tab-src">
+      <div class="drop" id="dropSrc">
+        <div class="drop-icon">⇪</div>
+        <div><b>사진·스캔·PDF를 여기에 끌어다 놓기</b> <span class="muted">또는</span>
+          <label class="link">파일 선택<input type="file" id="fileSrc" multiple accept=".jpg,.jpeg,.png,.webp,.tif,.tiff,.bmp,.pdf" hidden></label></div>
+        <div class="muted small">파일 이름 순서가 쪽 순서입니다 (01.jpg, 02.jpg …). PDF는 모든 쪽이 자동으로 나뉩니다.</div>
+      </div>
+      <div class="cols2">
+        <div><h3>원본 <span class="count" id="srcCount"></span></h3><div class="thumbs" id="srcThumbs"></div></div>
+        <div><h3>펴진 쪽 <span class="count" id="scanCount"></span></h3><div class="thumbs" id="scanThumbs"></div></div>
+      </div>
+    </section>
+
+    <section class="panel" id="tab-edit">
+      <div class="edit-bar">
+        <div class="pages" id="pagePills"></div>
+        <div class="seg" id="viewMode">
+          <button data-v="scan" class="on">원본</button><button data-v="render">결과</button><button data-v="overlay">겹쳐보기</button><button data-v="split">나란히</button>
+        </div>
+        <label class="ctl" id="opacityCtl">투명도 <input type="range" id="opacity" min="0" max="100" value="55"></label>
+        <label class="ctl"><input type="checkbox" id="showBlocks" checked> 블록·가림</label>
+        <div class="seg small" id="toolSeg" title="원본 위에서 끌어서 영역 지정">
+          <button data-t="view" class="on">보기</button><button data-t="mask">손글씨 가리기</button><button data-t="rect">박스</button><button data-t="block">텍스트 블록</button>
+        </div>
+        <span class="coord" id="coord"></span>
+        <div class="seg small" id="zoomSeg"><button data-z="page" title="쪽 전체가 보이게">쪽 맞춤</button><button data-z="fit" class="on" title="가로 폭에 맞춤">폭 맞춤</button><button data-z="1.5">1.5×</button><button data-z="2">2×</button></div>
+      </div>
+      <div class="edit-grid">
+        <div class="viewer" id="viewer"><div class="stage" id="stage"></div></div>
+        <div class="editor">
+          <div class="blocks" id="blockList"></div>
+          <div class="seg small" id="fileSeg"><button data-f="text" class="on">본문 c/p.txt</button><button data-f="page">레이아웃 p.py</button></div>
+          <textarea id="code" spellcheck="false" wrap="off"></textarea>
+          <div class="editor-foot">
+            <span class="muted small" id="saveState">저장됨</span>
+            <span class="grow"></span>
+            <button class="btn" id="saveBtn">저장 <kbd>Ctrl S</kbd></button>
+            <button class="btn primary" id="previewBtn">저장 후 미리보기</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="tab-qa">
+      <div class="qa-head" id="qaHead"></div>
+      <div class="qa-actions">
+        <button class="btn" data-run="qa">QA 다시 실행</button>
+        <button class="btn" data-run="check">줄별 대조 시트 만들기</button>
+        <button class="btn" data-run="fontfit" title="글꼴 후보마다 렌더해 원본 글자 모양과 비교 (몇 분 걸림)">글꼴 맞추기</button>
+      </div>
+      <ul class="todo" id="todoList"></ul>
+      <ul class="qa-items" id="qaItems"></ul>
+      <div id="fontfit"></div>
+      <h3 id="qaLinesTitle">원본과 가장 다른 줄 <span class="muted small">(위: 결과 · 아래: 원본)</span></h3>
+      <div id="qaLines"></div>
+      <h3 id="sheetTitle">줄별 대조 시트</h3>
+      <div class="sheets" id="sheets"></div>
+    </section>
+
+    <section class="panel" id="tab-out">
+      <div class="out-bar" id="outBar"></div>
+      <div class="out-grid">
+        <div class="out-view" id="outView"></div>
+        <div class="out-strip" id="jpgThumbs"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="tab-cfg">
+      <div class="cfg-grid">
+        <form id="cfgForm" class="form">
+          <label>제목 (PDF 파일명)<input name="title"></label>
+          <label>학교<input name="school"></label>
+          <label>양식 프로필<select name="profile" id="cfgProfile"></select></label>
+          <div class="muted small" id="profileDesc"></div>
+          <label>선택형 정답 <span class="muted small">쉼표로 구분 · 예) 2,5,3,"②,④"</span><textarea name="answers" rows="2"></textarea></label>
+          <label>배점 <span class="muted small">쉼표로 구분 (없으면 비움)</span><textarea name="points" rows="2"></textarea></label>
+          <label>정답 표기<select name="answer_style"><option value="digit">숫자 (1, 2 …)</option><option value="circle">원문자 (①, ② …)</option></select></label>
+          <label>서술형 예시답안 <span class="muted small">"## 제목" 줄 다음에 답안 줄들 · 들여쓸 줄은 | 로 시작 · 수식 $…$</span><textarea name="essay" rows="7" placeholder="## 서술형 1&#10;(A) Robots are becoming smart.&#10;## 서술형 2&#10;(1) …"></textarea></label>
+          <label>서술형 총점 <span class="muted small">(선택형 배점과 합쳐 100점 확인용)</span><input name="essay_points" type="number" min="0" step="1"></label>
+          <label class="check"><input type="checkbox" name="answerpage"> 마지막 쪽에 정답 쪽 넣기</label>
+          <div class="row"><button class="btn primary" type="submit">설정 저장</button><span class="muted small" id="cfgState"></span></div>
+        </form>
+        <div class="form">
+          <label>config.json 전체 <span class="muted small">(서술형 예시답안 essay, profile_override 등)</span><textarea id="cfgRaw" rows="22" spellcheck="false"></textarea></label>
+          <div class="row"><button class="btn" id="cfgRawSave">JSON 저장</button></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="empty" id="emptyState">
+      <div class="empty-card">
+        <div class="logo big">ek</div>
+        <h2>필기된 시험지 → 깨끗한 원본 양식 PDF</h2>
+        <ol>
+          <li><b>새 시험</b>을 만들고 학교 양식(프로필)을 고릅니다.</li>
+          <li>사진·스캔·PDF를 올립니다.</li>
+          <li><b>★ 자동</b>을 누르면 펴기 → 물결 보정 → 레이아웃 → OCR 초안까지 진행합니다.</li>
+          <li><b>편집</b>에서 원본과 나란히 보며 본문을 확인하고, OCR 블록을 <b>검수 완료</b>로 표시합니다.</li>
+          <li><b>★ 자동</b>을 다시 누르면 빌드와 엄격 QA 후 PDF가 나옵니다.</li>
+        </ol>
+        <button class="btn primary" id="emptyNew">＋ 새 시험 만들기</button>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="log" id="log">
+  <div class="log-head" id="logHead"><span class="dot" id="logDot"></span><b id="logTitle">작업 기록</b><span class="muted small" id="logMeta"></span><span class="grow"></span><button class="icon" id="logToggle" title="접기/펴기">▾</button></div>
+  <pre id="logBody"></pre>
+</div>
+
+<dialog id="newDlg">
+  <form method="dialog" id="newForm" class="form">
+    <h2>새 시험</h2>
+    <label>폴더 이름 <span class="muted small">영문/한글/숫자</span><input name="name" required placeholder="예) 2026-2학기-기말-수학" pattern="[\w가-힣][\w가-힣 .\(\)\-]{0,60}"></label>
+    <label>제목 (PDF 파일명)<input name="title" placeholder="예) 2026년 OO중학교 3학년 2학기 기말고사 수학"></label>
+    <label>양식 프로필<select name="profile" id="newProfile"></select></label>
+    <div class="muted small" id="newProfileDesc"></div>
+    <div class="row end"><button class="btn" value="cancel" formnovalidate>취소</button><button class="btn primary" value="ok">만들기</button></div>
+  </form>
+</dialog>
+<dialog id="cornerDlg" class="wide">
+  <div class="corner-head"><h2 id="cornerTitle">모서리 지정</h2><span class="muted small" id="cornerHint"></span><span class="grow"></span>
+    <button class="btn" id="cornerReset">다시 찍기</button><button class="btn" id="cornerAuto" title="corners.json에서 지우고 자동 인식">자동 인식으로</button>
+    <button class="btn" id="cornerCancel">닫기</button><button class="btn primary" id="cornerSave" disabled>저장 후 다시 펴기</button></div>
+  <div class="corner-stage" id="cornerStage"></div>
+</dialog>
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

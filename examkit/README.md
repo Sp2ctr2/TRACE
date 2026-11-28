@@ -14,6 +14,24 @@ examkit/ek auto WORK/수학              # 2회차: 빌드 → 엄격 QA → out
 examkit/ek selftest                    # 엔진 자체 점검 (SELFTEST PASS 여야 함)
 ```
 
+## 0. 화면(UI)으로 쓰기 — `ek ui`
+
+```bash
+examkit/ek setup                       # 처음 한 번
+examkit/ek ui WORK                     # → http://127.0.0.1:8765  (WORK 아래 폴더 하나 = 시험 하나)
+examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (같은 네트워크에서만, 인증 없음)
+```
+
+* **새 시험** → 폴더 이름·제목·양식 프로필 → **원본** 탭에 사진/스캔/PDF 끌어다 놓기
+* 위쪽 단계 버튼: ①펴기 ②물결 보정 ③레이아웃 ④OCR 초안 ⑤미리보기 ⑥빌드·QA, **★ 자동**은 필요한 단계를 순서대로.
+  실행 기록은 아래 서랍에 실시간으로 나온다.
+* 펴진 쪽이 틀렸거나 펴기 실패 → 그 쪽의 **모서리**를 눌러 4개 모서리를 찍으면(끌어서 조정) 그 쪽만 다시 편다.
+* **편집**: 원본 / 결과 / 겹쳐보기(투명도) / 나란히, 쪽 맞춤·폭 맞춤·확대. 블록 테두리를 누르면 본문의 그 줄로 이동.
+  원본 위에서 끌어서 **손글씨 가리기**(mask) · **박스**(rect) · **텍스트 블록**(줄 자동 감지) 추가.
+  OCR 블록은 원본과 대조한 뒤 **검수 완료**. 본문 c/p.txt 와 레이아웃 p.py 둘 다 편집 가능 (Ctrl+S, 저장 시 .bak).
+* **검수**: QA 결과, 남은 할 일 목록(바로 가기), 원본과 가장 다른 줄, 줄별 대조 시트, **글꼴 맞추기** 결과표.
+* **결과**: PDF 내려받기, 쪽별 JPG 보기·받기.  **설정**: 제목·학교·프로필·정답·배점·서술형 예시답안·정답 쪽 넣기, config.json 직접 편집.
+
 ## 1. 양식 프로필 (`profiles/*.json`, 자세히: `profiles/README.md`)
 
 | 프로필 | 용도 |
@@ -54,7 +72,7 @@ examkit/ek selftest                    # 엔진 자체 점검 (SELFTEST PASS 여
   (2점 이상 차이 날 때만 바꾸라고 표시). **제안일 뿐** — 확대 비교로 확인 후 적용.
 * 따옴표: 기본은 “ ” ‘ ’ 짝 맞춤. 원본이 곧은 따옴표면 블록에 `sq=1`.
 
-## 4. 페이지 구성 — `p{n}.py` (예: `template/p1.example.py`)
+## 4. 페이지 구성 — `p{n}.py` (예: `template/example_page.py.txt`)
 
 `frame(n, total, cont=…, divx=…, divider_top=…)` 테두리·구분선·하단 요소(프로필),
 `rect` `hline` `vline` `bogi`(〈보기〉) `grid`(채점 기준 표) `label/rlabel` `blank`(빈칸 밑줄),
@@ -88,7 +106,7 @@ examkit/ek selftest                    # 엔진 자체 점검 (SELFTEST PASS 여
 ```bash
 ek warp|dewarp|layout|ocr <dir> [pages]   ek grid <dir>   ek boxes <dir> n   ek rows <dir> n x0 x1 y0 y1
 ek quick <dir> (미리보기 m*.png)   ek check <dir> [n] (단별 대조 시트)   ek score <dir>   ek fontfit <dir> [fonts]
-ek build <dir> [name]   ek qa <dir>   ek selftest [a4photo b4frame pdfscan]
+ek build <dir> [name]   ek qa <dir>   ek selftest [a4photo b4frame pdfscan]   ek ui [work_root]
 ```
 
 ## 8. 내부 구조

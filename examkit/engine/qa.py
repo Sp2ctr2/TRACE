@@ -46,7 +46,7 @@ for m in re.finditer(r'\[p(\d+) (\S+)\] rows (\d+) vs lines (\d+)', log):
     F(f'{m.group(1)}쪽 블록 {m.group(2)}: 감지된 줄 {m.group(3)}개 ≠ 텍스트 줄 {m.group(4)}개')
 
 nscan = len([p for p in glob.glob(E + '/scan/w[0-9]*.png') if '_raw' not in p])
-npy = len(glob.glob(E + '/p[0-9]*.py'))
+npy = len([p for p in glob.glob(E + '/p[0-9]*.py') if re.fullmatch(r'p\d+\.py', os.path.basename(p))])
 has_ans = bool(cfg.get('answers'))
 if nscan and npy - (1 if has_ans else 0) != nscan:
     F(f'쪽 수 불일치: 스캔 {nscan}쪽, 페이지 파일 {npy}개' + (' (정답쪽 포함)' if has_ans else ''))

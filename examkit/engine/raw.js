@@ -1,4 +1,4 @@
-const { chromium } = require(process.env.PW || '/opt/node22/lib/node_modules/playwright');
+const { chromium } = require('./pw.js');
 const GEO = JSON.parse(require('fs').readFileSync(process.env.EXAM + '/geom.json'));
 (async () => {
   const b = await chromium.launch({ executablePath: require('./chrome.js') });

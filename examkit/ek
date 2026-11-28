@@ -45,7 +45,7 @@ do_build() {
   allpy; mkdir -p "$EXAM/out"
   node "$ENG/render.js" "" "$EXAM/out/$NAME.pdf"
   rm -f "$EXAM/out/$NAME"-*.jpg
-  pdftoppm -r 100 -jpeg -jpegopt quality=75 "$EXAM/out/$NAME.pdf" "$EXAM/out/$NAME"
+  python3 "$ENG/pdf2img.py" "$EXAM/out/$NAME.pdf" "$EXAM/out/$NAME" 100 jpg
   echo "PDF: $EXAM/out/$NAME.pdf"
   echo "──────── QA ────────"
   if py qa.py; then echo "QA PASS"; else echo "QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: $EXAM/qa_report.txt, 줄 비교: $EXAM/qa_lines.png)"; return 1; fi

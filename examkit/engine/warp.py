@@ -32,7 +32,7 @@ def sources():
             d = E + '/src/.pdf'; os.makedirs(d, exist_ok=True)
             stem = os.path.basename(p)[:-4]
             if not glob.glob(f'{d}/{stem}-*.png'):
-                subprocess.run(['pdftoppm', '-r', '220', '-png', p, f'{d}/{stem}'], check=True)
+                __import__('pdf2img').convert(p, f'{d}/{stem}', 220, 'png')
             pages = sorted(glob.glob(f'{d}/{stem}-*.png'), key=lambda q: int(q.rsplit('-', 1)[1][:-4]))
             out += pages
         elif ext in ('jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff', 'bmp'):

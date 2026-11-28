@@ -10,7 +10,7 @@ For each case:
      masking the pencil marks as a person would
   4. compare the rebuilt page with the original: local position error and ink overlap
 PASS needs QA PASS; straightening median <= 2.5 px + 0.8*curl; typesetting vs scan median <= 3.5 px,
-p95 <= 20 px (text only); ink F1 >= 0.75.  The accepted real English exam measures 4.7 / 24 px and F1 0.75.
+p95 <= 20 px (text only); ink F1 >= 0.75; OCR draft character error rate <= 12 % (math lines excluded).  The accepted real English exam measures 4.7 / 24 px and F1 0.75.
 """
 import os, sys, json, shutil, subprocess, tempfile
 import numpy as np, cv2
@@ -23,6 +23,8 @@ CASES = {
     'a4photo': dict(profile='a4-2col', mode='photo', seed=11, curl=8),
     'b4frame': dict(profile='b4-2col-frame', mode='photo', seed=23, curl=10),
     'pdfscan': dict(profile='scan-a4', mode='pdf', seed=5),
+    'a4onecol': dict(profile='a4-1col', mode='photo', seed=31, curl=6),
+    'b4threecol': dict(profile='b4-3col-frame', mode='photo', seed=41, curl=8),
 }
 
 # blocks per column: (name, inset, space_before, block_options, lines) — lines: (flags, text)
@@ -59,12 +61,47 @@ COLS = {
 GAP = 52
 
 
-def content(L, R, top):
-    """-> [(name, x0, x1, [y of each line], options, lines)]"""
+COLS3 = {
+    'A': [
+        ('A1', 0, 0, '', [
+            ('', '1. $\\dfrac{1}{\\tan 30^\\circ}$ 의 값은?»[3점]'),
+            ('n', '① $\\sqrt{3}$'), ('n', '② $\\dfrac{\\sqrt{3}}{3}$'), ('n', '③ $2\\sqrt{3}$'),
+            ('n', '④ $\\dfrac{1}{2}$'), ('n', '⑤ $3$')]),
+        ('A2', 0, 40, '', [('', '2. 다음 글과 일치하는 것은?»[4점]')]),
+        ('A3', 20, 30, '', [
+            ('', '과학 동아리는 매주 목요일 방과'),
+            ('', '후에 모여 실험을 진행한다. 지난'),
+            ('', '주에는 광합성 속도가 빛의 세기'),
+            ('n', '에 따라 달라짐을 확인하였다.')])],
+    'B': [
+        ('B1', 0, 0, '', [
+            ('n', '① 동아리는 매주 모인다.'), ('n', '② 실험은 오전에 한다.'),
+            ('n', '③ 빛과 기포는 무관하다.'), ('n', '④ 지난주에 쉬었다.'), ('n', '⑤ 실험은 없었다.')]),
+        ('B2', 0, 40, '', [('', '3. 빈칸에 알맞은 말은?»[3점]')]),
+        ('B3', 20, 30, 'font=times', [
+            ('', 'Language is learned by'),
+            ('', 'using it every day, not'),
+            ('n', 'by memorizing words.')])],
+    'C': [
+        ('C1', 0, 0, '', [('n', '① reading'), ('n', '② using'), ('n', '③ writing'), ('n', '④ testing'), ('n', '⑤ waiting')]),
+        ('C2', 0, 40, '', [
+            ('', '4. $x^2 - 5x + 6 = 0$ 의 두 근의 합은?»[2점]'),
+            ('n', '① $1$'), ('n', '② $3$'), ('n', '③ $5$'), ('n', '④ $6$'), ('n', '⑤ $11$')])],
+}
+
+
+def content(cols, top):
+    """cols: [(x0, x1), ...] -> [(name, x0, x1, [y of each line], options, lines)].
+    2 columns use COLS (L/R), 3 columns COLS3, 1 column stacks the 2-column content."""
+    if len(cols) == 3: groups = [COLS3['A'], COLS3['B'], COLS3['C']]
+    elif len(cols) == 2: groups = [COLS['L'], COLS['R']]
+    else:   # 1 column: the 2-column lines are short for the full width -> set them ragged (not justified)
+        groups = [[(nm, ins, bef, opt, [('n' if (not fl and '»' not in tx) else fl, tx) for fl, tx in lines])
+                   for nm, ins, bef, opt, lines in COLS['L'] + COLS['R']]]
     out = []
-    for col, (x0, x1) in (('L', L), ('R', R)):
+    for (x0, x1), blocks in zip(cols, groups):
         y = top
-        for name, inset, before, opt, lines in COLS[col]:
+        for name, inset, before, opt, lines in blocks:
             y += before; ys = []
             for i, (fl, t) in enumerate(lines):
                 tall = '\\dfrac' in t
@@ -87,12 +124,12 @@ def write_exam(d, case, blocks, gen, rng, masks=()):
         for i, (fl, t) in enumerate(lines):
             if gen:
                 f = [fl] if fl else []
-                f += [f'y={ys[i]}', f'x={x0 + (14 if name in ("L3", "R2") and i == 0 else 0) + 6}', f'r={x1 - 6}']
+                f += [f'y={ys[i]}', f'x={x0 + (14 if name in ("L3", "R2", "A3", "B3") and i == 0 else 0) + 6}', f'r={x1 - 6}']
                 if fl == 'n' and '$' not in t: f.append(f'ls={bls:.2f}')
                 T.append('{' + ','.join(f) + '}' + t)
             else:
                 T.append(('{' + fl + '}' if fl else '') + t)
-        if name in ('L3', 'R2'): boxes.append((x0 - 12, ys[0] - 34, x1 + 12, ys[-1] + 34))
+        if name in ('L3', 'R2', 'A3', 'B3'): boxes.append((x0 - 12, ys[0] - 34, x1 + 12, ys[-1] + 34))
     open(d + '/c/p1.txt', 'w', encoding='utf-8').write('\n'.join(T) + '\n')
     P = ['from build import *', 'def page():', f'    s = frame(1, 1, divider_top={blocks[0][3][0] - 45})',
          '    s += label(990, 175, "2026학년도 2학기 기말고사 자체시험", 44, "ttl2", center=True)']
@@ -118,13 +155,14 @@ def run_case(name, case, root, keep):
     sys.path.insert(0, ENG)
     # geometry of the profile
     g = json.loads(subprocess.run([sys.executable, ENG + '/geom.py'], env=dict(env, EXAM=_cfgdir(d, case)), capture_output=True, text=True).stdout)
-    PW, PH, div = g['PW'], g['PH'], (g['divx'] or [990])[0]
+    PW, PH, divs = g['PW'], g['PH'], g['divx']
     c = json.load(open(KIT + f'/profiles/{case["profile"]}.json'))
     from geom import load_profile
     prof = load_profile(case['profile'])
     X0, Y0, X1, Y1 = prof.get('content') or [0, 0, PW, PH]
-    L, R = (X0 + 25, div - 22), (div + 22, X1 - 25)
-    blocks = content(L, R, Y0 + 150)
+    bnd = [X0] + list(divs) + [X1]
+    cols = [(bnd[i] + (25 if i == 0 else 22), bnd[i + 1] - (25 if i == len(bnd) - 2 else 22)) for i in range(len(bnd) - 1)]
+    blocks = content(cols, Y0 + 150)
     # 1. original
     gen = d + '/gen'; write_exam(gen, case, blocks, True, rng)
     blank = np.full((PH, PW), 255, np.uint8)
@@ -168,11 +206,16 @@ def run_case(name, case, root, keep):
     f1 = 2 * prec * rec / max(1e-9, prec + rec)
     side = np.hstack([cv2.cvtColor(tg, cv2.COLOR_GRAY2BGR), cv2.cvtColor(mine, cv2.COLOR_GRAY2BGR)])
     cv2.imwrite(d + '/compare.jpg', cv2.resize(side, None, fx=0.4, fy=0.4), [cv2.IMWRITE_JPEG_QUALITY, 80])
+    # 5. OCR draft accuracy on the same page (ground truth = the typeset text)
+    r_ = subprocess.run([sys.executable, ENG + '/ocr_eval.py'], env=dict(env, EXAM=run, SHOW='0'), capture_output=True, text=True)
+    try: ocr = json.loads(r_.stdout.strip().split('\n')[0])
+    except Exception: ocr = {'all': 9}
     curl = case.get('curl', 0)
     ok = bool(qa.startswith('QA PASS') and aw is not None and af is not None and aw[0] <= 2.5 + 0.8 * curl
-          and af[0] <= 3.5 and af[1] <= 20 and f1 >= 0.75)
+          and af[0] <= 3.5 and af[1] <= 20 and f1 >= 0.75 and ocr['all'] <= 0.12)
     rd = lambda v: None if v is None else (round(v[0], 2), round(v[1], 2))
-    return dict(ok=ok, qa=qa, warp_med_p95=rd(aw), fit_med_p95=rd(af), ink_f1=round(float(f1), 3), dir=d)
+    return dict(ok=ok, qa=qa, warp_med_p95=rd(aw), fit_med_p95=rd(af), ink_f1=round(float(f1), 3),
+                ocr_cer=ocr.get('all'), ocr_exact=ocr.get('exact_lines'), dir=d)
 
 
 def _cfgdir(d, case):

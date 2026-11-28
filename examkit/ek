@@ -8,6 +8,7 @@
 #   dewarp  <dir> [pages..]    straighten wavy text lines (crumpled paper)
 #   layout  <dir> [pages] [--force]  auto-detect dividers/boxes/rows -> draft p{n}.py + c/p{n}.txt
 #   ocr     <dir> [pages..]    fill «row» placeholders with OCR text (blocks marked ocr=1 until reviewed)
+#   ocreval <dir> [pages..]  OCR accuracy against a finished (built) exam: CER, exact lines, worst lines
 #   fontfit <dir> [fonts..]    rank fonts per text block against the scan (suggests font=)
 #   grid    <dir>              overview sheets with coordinate grid (grid*.jpg)
 #   rows    <dir> n x0 x1 y0 y1   list detected text rows in a region
@@ -72,6 +73,7 @@ case "$cmd" in
   dewarp) py dewarp.py "$@";;
   layout) py layout.py "$@";;
   ocr)   py ocr.py "$@";;
+  ocreval) py ocr_eval.py "$@";;
   fontfit) cd "$EXAM"; py fontfit.py "$@";;
   grid)  py grid.py "$@";;
   rows)  py showrows.py "$@";;

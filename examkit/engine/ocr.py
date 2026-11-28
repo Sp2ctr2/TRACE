@@ -9,12 +9,14 @@ usage: ek ocr <dir> [pages..]
 Never trust OCR text unchecked: Korean particles, quotes, circled letters and math are
 frequently wrong.
 """
-import cv2, numpy as np, os, re, sys, subprocess, glob, json
+import cv2, numpy as np, os, re, sys, subprocess, glob, json, html
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rowdet import rows, MASKS
 
 E = os.environ['EXAM']
-SCALE = 1.6
+KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCALE = float(os.environ.get('OCR_SCALE', 1.6))
+BIN = os.environ.get('OCR_BIN', '')
 CIRC = '①②③④⑤'
 PH_RE = re.compile(r'«row (\d+) y=(\d+)»')
 
@@ -41,6 +43,153 @@ def tsv_words(n, box):
     return words
 
 
+STRIP_H = 46; GAP = 34
+INK = int(os.environ.get('OCR_INK', 105))         # printed ink is darker than this (normalised scan)
+SAT = int(os.environ.get('OCR_SAT', 999))         # pen colour filter (off: tinted photos make print look coloured)
+MINCONF = float(os.environ.get('OCR_MINCONF', 30))
+RESPACE = os.environ.get('OCR_RESPACE', '1') == '1'
+LOWCONF = float(os.environ.get('OCR_LOWCONF', 55))
+
+
+def clean_ink(n):
+    """scan with handwriting suppressed: masks whitened, coloured pen strokes and light pencil
+    strokes (lighter than printed ink, judged per connected stroke) removed"""
+    g = cv2.imread(E + f'/scan/w{n}.png', 0).copy()
+    col = cv2.imread(E + f'/scan/wc{n}.png')
+    for (a, b, c, d) in MASKS.get(n, []): g[int(b):int(d), int(a):int(c)] = 255
+    if os.environ.get('OCR_RAW'): return g
+    ink = (g < 200).astype(np.uint8)
+    nc, lab, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    mn = np.full(nc, 255.0); 
+    np.minimum.at(mn, lab.ravel(), g.ravel().astype(float))
+    drop = mn > INK                                   # whole stroke never gets as dark as print
+    if col is not None and col.shape[:2] == g.shape:
+        hsv = cv2.cvtColor(col, cv2.COLOR_BGR2HSV); s_ = hsv[..., 1].astype(float)
+        cnt = np.bincount(lab.ravel(), minlength=nc).astype(float)
+        ssum = np.bincount(lab.ravel(), weights=s_.ravel(), minlength=nc)
+        drop |= (ssum / np.maximum(cnt, 1)) > SAT      # blue / red pen
+    drop[0] = False
+    g[drop[lab] & (ink > 0)] = 255
+    return g
+def ocr_strips(n, reqs, psm='6', scale=None):
+    """reqs: list of (x0, x1, y) row requests -> list of recognised strings, one per row.
+    Each row band is cut out (exact row from rowdet when one is near y), the bands are stacked
+    with white gaps into one image and recognised in a single Tesseract run; words are mapped
+    back to their band by vertical position, so a line can never land in the wrong row."""
+    if not reqs: return []
+    g = clean_ink(n)
+    sc = scale or SCALE
+    bands, W = [], 0
+    for x0, x1, y in reqs:
+        rr = [r for r in rows(n, max(0, x0 - 4), x1 + 4, max(0, y - 40), y + 40) if abs(r['y'] - y) < 18]
+        top, bot = (rr[0]['top'] - 6, rr[0]['bot'] + 6) if rr else (y - STRIP_H // 2, y + STRIP_H // 2)
+        top, bot = max(0, top), min(g.shape[0], max(bot, top + 20))
+        b = g[top:bot, max(0, x0 - 6):x1 + 6]
+        bands.append(b); W = max(W, b.shape[1])
+    canvas, offs, y = [], [], 20
+    for b in bands:
+        pad = np.full((b.shape[0], W - b.shape[1]), 255, np.uint8)
+        canvas.append(np.hstack([b, pad])); offs.append((y, y + b.shape[0])); y += b.shape[0] + GAP
+        canvas.append(np.full((GAP, W), 255, np.uint8))
+    img = np.vstack([np.full((20, W), 255, np.uint8)] + canvas)
+    img = cv2.resize(img, None, fx=sc, fy=sc, interpolation=cv2.INTER_CUBIC)
+    if BIN == 'otsu': img = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+    elif BIN == 'soft': img = np.clip((img.astype(np.float32) - 40) * 255 / 150, 0, 255).astype(np.uint8)
+    p = E + '/.ocr_tmp.png'; cv2.imwrite(p, img)
+    td = os.environ.get('OCR_TESSDATA') or (os.path.join(KIT, 'vendor', 'tessdata') if os.path.exists(os.path.join(KIT, 'vendor', 'tessdata', 'kor.traineddata')) else None)
+
+    def tess(lang):
+        """hOCR -> per band: list of words (x, text, conf, width, chars[(x0, x1, ch)])"""
+        cmd = ['tesseract', p, '-'] + (['--tessdata-dir', td] if td else []) + \
+              ['-l', lang, '--psm', psm, '-c', 'preserve_interword_spaces=1', '-c', 'hocr_char_boxes=1', 'hocr']
+        out = subprocess.run(cmd, capture_output=True, text=True).stdout
+        words = [[] for _ in reqs]
+        starts = [m_.start() for m_ in re.finditer(r"<span class='ocrx_word'", out)] + [len(out)]
+        for a_, b_ in zip(starts, starts[1:]):
+            chunk = out[a_:b_]
+            hd = re.match(r"<span class='ocrx_word'[^>]*title='bbox (\d+) (\d+) (\d+) (\d+); x_wconf (\d+)'", chunk)
+            if not hd: continue
+            x0, y0, x1, y1, conf = (int(v) for v in hd.groups())
+            chars = [(int(a) / sc, int(c) / sc, html.unescape(ch)) for a, c, ch in
+                     re.findall(r"x_bboxes (\d+) \d+ (\d+) \d+; x_conf [\d.]+'>([^<]*)</span>", chunk)]
+            text = ''.join(c[2] for c in chars).strip() if chars else html.unescape(re.sub(r'<[^>]+>', '', chunk)).strip()
+            if not text: continue
+            yc = (y0 + y1) / 2 / sc
+            for i, (a, c) in enumerate(offs):
+                if a - 4 <= yc <= c + 4: words[i].append((x0 / sc, text, float(conf), (x1 - x0) / sc, chars)); break
+        for ws in words: ws.sort(key=lambda q: q[0])
+        return words
+
+    langs = os.environ.get('OCR_LANG', 'kor,eng').split(',')
+    passes = {lg: tess(lg) for lg in langs}
+    os.remove(p)
+    prof = (cv2.resize(img, None, fx=1 / sc, fy=1 / sc, interpolation=cv2.INTER_AREA) < 140) if RESPACE else None
+    res = []
+    for i in range(len(reqs)):
+        best = None
+        for lg, words in passes.items():
+            ws = list(words[i])
+            junk = lambda w: w[2] < MINCONF and not re.search(r'[가-힣]|[A-Za-z]{3}', w[1])
+            while ws and junk(ws[-1]): ws.pop()                         # stray marks at the line ends
+            while ws and junk(ws[0]) and not re.match(r'^[①②③④⑤\d(\[]', ws[0][1]): ws.pop(0)
+            score = sum(c * w for _, _, c, w, _ in ws) / max(1e-6, sum(w for *_, w, _ in ws)) if ws else -1
+            if best is None or score > best[0]: best = (score, lg, ws)
+        ws = best[2]; text = ' '.join(t for _, t, _, _, _ in ws)
+        if RESPACE and ws and sum('가' <= ch <= '힣' for ch in text) > 0.5 * len(text.replace(' ', '')):
+            text = respace(ws, prof[offs[i][0]:offs[i][1]]) or text
+        if circled_at_start(bands[i]) and not re.match(r'^\s*([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
+            text = '\u2460' + ' ' + re.sub(r'^\s*(?:[@©®Ⓒⓒ0O]|\(?\d\)?)\s+', '', text)   # placeholder ①, renumbered in fix_line
+        res.append(text); CONF.append(best[0])
+    return res
+
+
+CONF = []                       # mean confidence of the lines returned by the last ocr_strips call
+
+
+def circled_at_start(band):
+    """True if the first glyph of the band is a circled numeral (round outline with a hole)"""
+    b = (band < 140).astype(np.uint8)
+    cols = np.where(b.any(0))[0]
+    if not len(cols): return False
+    h = band.shape[0]; x0 = cols[0]
+    sub = b[:, x0:x0 + int(h * 1.1)]
+    cs, hier = cv2.findContours(sub, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hier is None: return False
+    for k, c in enumerate(cs):
+        if hier[0][k][3] != -1: continue                     # outer contours only
+        x, y, w, hh = cv2.boundingRect(c)
+        if x > 3 or not (0.45 * h <= hh <= 0.95 * h) or not (0.8 <= w / max(1, hh) <= 1.25): continue
+        area = cv2.contourArea(c); per = cv2.arcLength(c, True)
+        circ = 4 * np.pi * area / max(1, per * per)
+        has_hole = hier[0][k][2] != -1
+        if circ > 0.72 and has_hole: return True
+    return False
+
+
+def respace(ws, band):
+    """Korean word spacing from the print itself: a space wherever the blank run between two
+    recognised characters is clearly wider than the letter spacing of that line"""
+    ch = [c for w in ws for c in w[4] if c[2].strip()]
+    if len(ch) < 4: return None
+    ink = band.any(0)
+    widths = sorted(c[1] - c[0] for c in ch); cw = widths[len(widths) // 2]
+    blanks = []
+    for a, b in zip(ch, ch[1:]):
+        lo, hi = int(round((a[0] + a[1]) / 2)), int(round((b[0] + b[1]) / 2))
+        seg = ink[max(0, lo):max(0, hi)]
+        run = mx = 0
+        for v in seg:
+            run = 0 if v else run + 1; mx = max(mx, run)
+        blanks.append(mx)
+    thr = max(0.3 * cw, 3.0)
+    small = sorted(b for b in blanks if b < thr)
+    if small: thr = max(thr, 2.2 * small[len(small) // 2] + 2)
+    out = ch[0][2]
+    for (a, b), bl in zip(zip(ch, ch[1:]), blanks):
+        out += (' ' if bl >= thr else '') + b[2]
+    return out
+
+
 def join_syllables(t):
     """Tesseract often splits Korean into single syllables ('진 행 한 다'): when most Hangul tokens are
     single syllables, glue runs of 3+ of them (a missing space is quicker to fix than many extra ones)"""
@@ -56,13 +205,37 @@ def join_syllables(t):
     return ' '.join(out)
 
 
+POINTS_TAIL = re.compile(r'\s*(?:[\[(（]\s*\d\s*(?:점|정|접|4|2)?\s*[\])）1l|]?|\d\s*점\s*[\]1l|]?)\s*$')
+
+
+def clean_tokens(t):
+    """stray marks at the line start, Latin garbage inside Korean lines (-> □ for the reviewer)"""
+    tok = t.split()
+    keep_start = re.compile(r'^(\d{1,2}\.|[①②③④⑤㉠-㉤ⓐ-ⓔ]|\(|\[|[가-힣A-Za-z0-9“‘"\'「『<〈*※→-])')
+    while tok and not keep_start.match(tok[0]) and len(tok[0]) <= 3: tok.pop(0)
+    hangul = sum('가' <= c <= '힣' for c in t)
+    latin = sum(c.isascii() and c.isalpha() for c in t)
+    if hangul > 2 * max(1, latin):                       # Korean line: isolated Latin clusters are misreads
+        out = []
+        for w in tok:
+            core = re.sub(r'[^A-Za-z]', '', w)
+            if core and len(core) >= 2 and not re.search(r'[가-힣]', w) and not re.fullmatch(r'[A-Z]{1,3}|AI|[a-z]+[.,]?', w) \
+                    and (core.isupper() or re.search(r'[A-Z].*[a-z]|[a-z].*[A-Z]', core)):
+                out.append('□')
+            else: out.append(w)
+        tok = out
+    t = ' '.join(tok)
+    return re.sub(r'(□\s*){2,}', '□ ', t).strip()
+
+
 def fix_line(t, state):
     t = t.replace('|', '').replace('  ', ' ').strip()
+    t = clean_tokens(t)
     t = join_syllables(t)
     t = re.sub(r'\s+([,.?!])', r'\1', t)
     m = re.match(r'^(\d{1,2})\s*\.\s*(.*)$', t)
     if m: state['c'] = 0; return f'{m.group(1)}. {m.group(2)}'
-    m = re.match(r'^([@©®Ⓒⓒ0O①②③④⑤]{1,2}|\(?[1-5]\))\s+(.*)$', t)
+    m = re.match(r'^([@©®Ⓒⓒ0O①②③④⑤]{1,2}|\(?[1-5]\))\s*(.*)$', t)
     if m and state.get('choices', True):
         i = state['c']; state['c'] = min(i + 1, 4)
         return f'{CIRC[i]} {m.group(2)}'
@@ -74,21 +247,31 @@ def fill(n):
     if not os.path.exists(path): print(f'p{n}: no c/p{n}.txt (run ek layout first)'); return
     L = open(path, encoding='utf-8').read().split('\n')
     if not any(PH_RE.search(l) for l in L): print(f'p{n}: no «row» placeholders'); return
+    # pass 1: collect all placeholder rows of the page, recognise them in one stacked run
+    reqs, where, blk = [], {}, None
+    for i, l in enumerate(L):
+        if l.startswith('#'):
+            parts = l[1:].split(); blk = (parts[0], *map(int, parts[1:5])); continue
+        m = PH_RE.search(l)
+        if m and blk is not None:
+            where[i] = len(reqs); reqs.append((blk[1], blk[2], int(m.group(2))))
+    CONF.clear(); texts = ocr_strips(n, reqs)
     out, blk, state, touched, filled = [], None, {'c': 0}, set(), 0
     for i, l in enumerate(L):
         if l.startswith('#'):
             parts = l[1:].split(); blk = (parts[0], *map(int, parts[1:5])); state = {'c': 0}
-            words = tsv_words(n, blk[1:]) if any(PH_RE.search(q) for q in L[i + 1:next((j for j in range(i + 1, len(L)) if L[j].startswith('#')), len(L))]) else []
             out.append(l); continue
         m = PH_RE.search(l)
         if not m or blk is None: out.append(l); continue
-        name, x0, x1, y0, y1 = blk; yr = int(m.group(2))
-        ws = [w for w in words if abs(w['yc'] - yr) < 16 and w['x0'] >= x0 - 12 and w['x1'] <= x1 + 12]
-        ws.sort(key=lambda w: w['x0'])
-        if l.rstrip().endswith('»[?점]'):                       # the right-aligned [N점] is a separate label
-            ws = [w for w in ws if not re.fullmatch(r'\[?\d점\]?|\[\d|점\]', w['t'])]
-        txt = fix_line(' '.join(w['t'] for w in ws), state) if ws else '«OCR 실패 — 직접 입력»'
-        out.append(l[:m.start()] + txt + l[m.end():]); touched.add(name); filled += 1
+        t = re.sub(r'[\s|ㅣ]+$', '', texts[where[i]]).strip(); conf = CONF[where[i]]
+        tail = l[m.end():]
+        if tail.rstrip().endswith('»[?점]'):                    # the right-aligned [N점] is a separate label
+            pm = re.search(r'[\[(]\s*(\d)\s*(?:점|정|접)\s*[\])]?\s*$|(\d)\s*점\s*[\]1l]?\s*$', t)
+            if pm: tail = tail.replace('»[?점]', f'»[{pm.group(1) or pm.group(2)}점]')
+            t = POINTS_TAIL.sub('', t)
+        txt = fix_line(t, state) if t.strip() else '«OCR 실패 — 직접 입력»'
+        if t.strip() and conf < LOWCONF: txt = f'«OCR? {txt}»'          # unreliable line: QA fails until retyped
+        out.append(l[:m.start()] + txt + tail); touched.add(blk[0]); filled += 1
     out = [(l + ' ocr=1') if l.startswith('#') and l[1:].split()[0] in touched and 'ocr=1' not in l else l for l in out]
     open(path, 'w', encoding='utf-8').write('\n'.join(out))
     print(f'p{n}: {filled} rows drafted by OCR in {len(touched)} blocks (marked ocr=1 — review, then remove)')

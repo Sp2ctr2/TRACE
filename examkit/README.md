@@ -41,6 +41,7 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
 | `a4-2col-frame` | A4 2단, 인쇄된 외곽 테두리 기준 펴기 |
 | `b4-2col-frame` | B4 2단 테두리형 일반 양식 |
 | `scan-a4` | 이미 평평한 스캔본/PDF — 기울기만 보정 |
+| `b4-3col-frame` | B4 3단 테두리형 |
 | `cnu-b4` | 조선대학교부속중학교 정기시험 (B4, 하단 저작권 문구·`전체-쪽`·학교명·확인란) |
 
 `config.json`의 `"profile"`로 고르고, 시험마다 다른 값은 `"profile_override": {...}`로 덮어쓴다.
@@ -62,7 +63,11 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
 
 * `ek layout`이 단·박스·글줄을 찾아 블록과 `«row i»` 자리를 만들고, `ek ocr`이 그 자리를 OCR 초안으로 채운다.
   **OCR 초안 블록에는 `ocr=1`이 붙고, 지우기 전까지 QA가 FAIL** — 반드시 원본과 대조한 뒤 지운다.
-  OCR은 영어는 거의 정확, 한글은 띄어쓰기·조사·원문자(①ⓐ)·수식이 자주 틀린다.
+  OCR 방식: 줄마다 띠를 잘라 쌓아 한 번에 인식(줄이 섞이지 않음) → 한글/영어 모델을 각각 돌려 줄별로 신뢰도 높은 쪽 채택 →
+  한글 줄은 스캔의 실제 글자 간격으로 띄어쓰기 재구성 → 줄 앞 동그라미 모양을 이미지로 감지해 ①~⑤ 복원, 배점 `[N점]` 자동 기입.
+  신뢰도가 낮은 줄은 `«OCR? …»`로 표시(QA FAIL), 한글 줄 속 영문 오인식은 `□`.
+  정확도(`ek ocreval`, 글자 오류율): 실제 영어 시험 6.5% (영문 3.9%), 실제 국어 시험 11% (필기 많은 사진), 깨끗한 스캔 4~8%.
+  수식은 OCR 대상이 아니므로 `$...$`로 직접 입력.
 * 수식: `$\dfrac{1}{\tan 30^\circ}$`, `$\sqrt{3}$`, `$x^2-5x+6=0$`, `$\overline{AB}$` (KaTeX, 한글 수식편집기와 비슷한 모양).
   한글 수식처럼 큰 분수는 `\dfrac`. 문자 그대로의 `$`는 `\$`. 문법 오류는 빨간 점선으로 표시되고 빌드 로그에 나온다.
 * 글꼴: 블록 옵션 `font=` — `batang`(함초롬바탕, 기본) `dotum`(함초롬돋움) `myeongjo`(나눔명조≈신명조/휴먼명조)
@@ -106,7 +111,7 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
 ```bash
 ek warp|dewarp|layout|ocr <dir> [pages]   ek grid <dir>   ek boxes <dir> n   ek rows <dir> n x0 x1 y0 y1
 ek quick <dir> (미리보기 m*.png)   ek check <dir> [n] (단별 대조 시트)   ek score <dir>   ek fontfit <dir> [fonts]
-ek build <dir> [name]   ek qa <dir>   ek selftest [a4photo b4frame pdfscan]   ek ui [work_root]
+ek build <dir> [name]   ek qa <dir>   ek selftest [a4photo b4frame pdfscan a4onecol b4threecol]   ek ocreval <dir>   ek ui [work_root]
 ```
 
 ## 8. 내부 구조

@@ -56,6 +56,8 @@ def _inline(s):
 META = {}
 ROLE = {}
 QLS, QWS, CHDX = 0.6, 5.0, -4.0
+WSF2, WSF3 = (2.0, 3.0) if G.PROFILE_NAME == 'cnu-b4' else (0.0, 0.0)   # floors for fitted word spacing
+WSMIN = float(PROFILE.get('min_word_spacing', 4.0 if G.PROFILE_NAME == 'cnu-b4' else 0.0))   # px added to every space at least
 SCOPE = PROFILE.get('spacing', 'column' if G.PROFILE_NAME == 'cnu-b4' else 'block')
 def _bkey(k):
     """spacing group of a line key: its column ('1:L') or its block ('1:L3')"""
@@ -77,7 +79,7 @@ def _blocks():
     dflt = (float(_np.median([a for a, _ in allv])), float(_np.median([w for _, w in allv])))
     out = {}
     for bk, vs in g.items():
-        if len(vs) >= (4 if SCOPE == 'column' else 1): out[bk] = (float(_np.median([a for a, _ in vs])), max(2.0, float(_np.median([w for _, w in vs]))))
+        if len(vs) >= (4 if SCOPE == 'column' else 1): out[bk] = (float(_np.median([a for a, _ in vs])), max(WSF2, float(_np.median([w for _, w in vs]))))
     for bk, vs in gj.items():
         if bk not in out and len(vs) >= (4 if SCOPE == 'column' else 2): out[bk] = (float(_np.median(vs)), dflt[1])
     return out, dflt
@@ -95,7 +97,7 @@ def _eng_choice():
         if mt.get('role') != 'choice' or k not in Bx or v['sc'] < 0.9: continue
         t = Bx[k]['text']
         if sum(c.isascii() and c.isalpha() for c in t) / max(1, len(t)) > 0.5: g[mt.get('font') or ''].append((v['ls'], v['ws']))
-    return {f: (float(_np.median([a for a, _ in L])), max(3.0, float(_np.median([w for _, w in L])))) for f, L in g.items() if len(L) >= 4}
+    return {f: (float(_np.median([a for a, _ in L])), max(WSF3, float(_np.median([w for _, w in L])))) for f, L in g.items() if len(L) >= 4}
 QENG = _eng_choice()
 def _role_spacing():
     """generic profiles: one spacing for all stems and one for all choices, measured on the scan"""
@@ -105,7 +107,7 @@ def _role_spacing():
     out = {}
     for role in ('stem', 'choice'):
         v = [(p['ls'], p['ws']) for k, p in P.items() if Mt.get(k, {}).get('role') == role and p['sc'] >= 0.85]
-        if len(v) >= 3: out[role] = (float(_np.median([a for a, _ in v])), max(2.0, float(_np.median([w for _, w in v]))))
+        if len(v) >= 3: out[role] = (float(_np.median([a for a, _ in v])), max(WSF2, float(_np.median([w for _, w in v]))))
     return out
 QROLE = {} if G.PROFILE_NAME == 'cnu-b4' else _role_spacing()
 def _is_eng(html):
@@ -144,7 +146,7 @@ def textline(x, yc, html, w=None, size=30, cls="", key="", meta=None):
         _f = CURF[0]
         ls, ws = BLK.get(bk + ('|' + _f if _f else ''), BLK.get(bk, BLKD))
         role = ROLE.get(key, 'text')
-        ws = max(ws, 4.0)
+        ws = max(ws, WSMIN)
         if role in ('stem', 'choice'): ls, ws = QROLE.get(role, (QLS, QWS))
         if role == 'choice' and _is_eng(html): ls, ws = QENG.get(_f or '', (ls, ws))
         if role == 'choice' and tg['tl'] is not None: tg = dict(tg, tl=tg['tl'] + CHDX)

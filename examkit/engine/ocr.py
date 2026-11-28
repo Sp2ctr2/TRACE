@@ -614,7 +614,8 @@ def fill(n):
 
 
 if __name__ == '__main__':
-    if subprocess.run(['which', 'tesseract'], capture_output=True).returncode:
-        raise SystemExit('tesseract not installed: run `ek setup`')
+    pp = ENGINE == 'ppocr' or (ENGINE == 'auto' and __import__('ppocr').available())
+    if not pp and subprocess.run(['which', 'tesseract'], capture_output=True).returncode:
+        raise SystemExit('no OCR engine: run `ek setup` (PP-OCR model or tesseract)')
     pages = [int(a) for a in sys.argv[1:]] or sorted(int(re.findall(r'p(\d+)\.txt', p)[0]) for p in glob.glob(E + '/c/p*.txt'))
     for n in pages: fill(n)

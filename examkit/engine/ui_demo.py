@@ -97,10 +97,13 @@ page = f'''<title>examkit</title>
 {body}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+<script src="config.js"></script>
 <script>window.EK_DEMO = {json.dumps(demo, ensure_ascii=False)};</script>
 <script>
 {js}
 </script>
 '''
 open(out + '/index.html', 'w', encoding='utf-8').write(page)
+if not os.path.exists(out + '/config.js'):                 # address of an examkit server; empty = samples only
+    open(out + '/config.js', 'w').write("window.EK_API = '';   // 예: 'https://examkit-server.onrender.com'\n")
 print(f'{out}/index.html  +  {n_files[0]} files in {out}/demo  ({sum(os.path.getsize(f"{out}/demo/" + f) for f in os.listdir(out + "/demo")) / 1e6:.1f} MB)')

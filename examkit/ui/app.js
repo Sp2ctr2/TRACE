@@ -13,12 +13,19 @@ const CIRC = '①②③④⑤⑥⑦⑧⑨';
 /* ================================================================ data access
    Hosted preview: window.EK_DEMO carries a snapshot of a real work folder (made by `ek uidemo`).
    Reads come from the snapshot, text edits stay in the page, processing runs only in `ek ui`. */
-const DEMO = window.EK_DEMO || null;
+/* window.EK_API: address of an examkit server when this page is served elsewhere (e.g. GitHub Pages);
+   then the page talks to that server and signs in with a token (works where third-party cookies are blocked) */
+const API = (window.EK_API || '').replace(/\/$/, '');
+const DEMO = API ? null : window.EK_DEMO || null;
+const tok = { get: () => { try { return localStorage.getItem('ek.tok') || ''; } catch (e) { return ''; } },
+  set: (v) => { try { v ? localStorage.setItem('ek.tok', v) : localStorage.removeItem('ek.tok'); } catch (e) { /* */ } } };
+const authH = (h = {}) => (tok.get() ? { ...h, Authorization: 'Bearer ' + tok.get() } : h);
+const tq = () => (tok.get() ? '&tok=' + encodeURIComponent(tok.get()) : '');
 class Local extends Error {}
 const LOCAL_ONLY = '미리보기 페이지에서는 실행되지 않습니다. 내 컴퓨터에서 ek ui 로 실행하세요.';
 async function api(path, opt = {}) {
   if (DEMO) return demoApi(path, opt);
-  const r = await fetch('/api/' + path, opt);
+  const r = await fetch(API + '/api/' + path, { ...opt, headers: authH(opt.headers || {}) });
   const ct = r.headers.get('content-type') || '';
   const body = ct.includes('json') ? await r.json() : await r.text();
   if (r.status === 401 && body && body.login) { showLogin(); throw new Local('로그인이 필요합니다'); }
@@ -110,10 +117,10 @@ function img(kind, n, w) {
     const t = w <= 400 ? 's' : 'l';
     return DEMO.base + (DEMO.map[`img/${S.cur}/${k}/${n}/${t}`] || DEMO.map[`img/${S.cur}/${k}/${n}/${t === 's' ? 'l' : 's'}`] || '');
   }
-  return `/api/exams/${enc(S.cur)}/img?kind=${enc(kind)}&n=${n}&w=${w}&t=${S.bust}`;
+  return `${API}/api/exams/${enc(S.cur)}/img?kind=${enc(kind)}&n=${n}&w=${w}&t=${S.bust}${tq()}`;
 }
 const scanKind = () => ($('#cleanScan').checked ? 'scanc' : 'scanraw');
-const fileUrl = (p, dl) => `/api/exams/${enc(S.cur)}/file?path=${enc(p)}${dl ? '&dl=1' : ''}&t=${S.bust}`;
+const fileUrl = (p, dl) => `${API}/api/exams/${enc(S.cur)}/file?path=${enc(p)}${dl ? '&dl=1' : ''}&t=${S.bust}${tq()}`;
 
 /* ================================================================ ui helpers */
 function toast(msg, o = {}) {
@@ -321,7 +328,7 @@ function renderPipeline() {
   $('#exportMenu').innerHTML = DEMO ? `<div class="menu-h">${LOCAL_ONLY}</div>` : `
     <a class="mi" ${pdf ? `href="${esc(fileUrl(pdf, 1))}"` : 'aria-disabled="true"'}>PDF 내려받기</a>
     <a class="mi" ${pdf ? `href="${esc(fileUrl(pdf))}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>PDF 새 창에서 열기</a>
-    <a class="mi" ${pdf ? `href="/api/${ex('/zip')}?t=${S.bust}"` : 'aria-disabled="true"'}>PDF와 쪽 이미지 (ZIP)</a>
+    <a class="mi" ${pdf ? `href="${API}/api/${ex('/zip')}?t=${S.bust}${tq()}"` : 'aria-disabled="true"'}>PDF와 쪽 이미지 (ZIP)</a>
     ${pdf ? '' : '<div class="menu-h">PDF를 만들면 내려받을 수 있습니다</div>'}`;
 }
 menuToggle($('#stepsBtn'), $('#stepsMenu'));
@@ -434,7 +441,7 @@ async function upload(files) {
   let n = 0;
   for (const f of files) {
     try {
-      const r = await fetch(`/api/exams/${enc(S.cur)}/upload`, { method: 'POST', headers: { 'X-Filename': enc(f.name) }, body: f });
+      const r = await fetch(`${API}/api/exams/${enc(S.cur)}/upload`, { method: 'POST', headers: authH({ 'X-Filename': enc(f.name) }), body: f });
       if (!r.ok) throw new Error((await r.json()).error);
       n++;
     } catch (e) { toast(`${f.name}: ${e.message}`, { bad: true }); }
@@ -747,7 +754,7 @@ async function renderOut() {
   const r = await api(ex('/outputs'));
   const pdf = r.pdf[r.pdf.length - 1];
   $('#outBar').innerHTML = pdf ? `<span class="outname">${esc(pdf.replace(/^out\//, ''))}</span><span class="sub">${r.jpg.length}쪽</span><span class="grow"></span>
-      ${DEMO ? '' : `<a class="btn" href="${esc(fileUrl(pdf))}" target="_blank" rel="noopener">새 창에서 열기</a><a class="btn" href="/api/${ex('/zip')}?t=${S.bust}">ZIP</a><a class="btn primary" href="${esc(fileUrl(pdf, 1))}">PDF 내려받기</a>`}`
+      ${DEMO ? '' : `<a class="btn" href="${esc(fileUrl(pdf))}" target="_blank" rel="noopener">새 창에서 열기</a><a class="btn" href="${API}/api/${ex('/zip')}?t=${S.bust}${tq()}">ZIP</a><a class="btn primary" href="${esc(fileUrl(pdf, 1))}">PDF 내려받기</a>`}`
     : '<span class="sub">아직 PDF가 없습니다</span><span class="grow"></span><button class="btn primary" id="outBuild">PDF 만들기</button>';
   $('#outBuild')?.addEventListener('click', () => runStep('build'));
   if (S.outSel >= r.jpg.length) S.outSel = 0;
@@ -939,13 +946,14 @@ $('#loginForm').onsubmit = async (e) => {
   if (!user || !password) { $('#lgErr').textContent = '이름과 비밀번호를 입력하세요'; return; }
   if (signupMode && password.length < 6) { $('#lgErr').textContent = '비밀번호는 6자 이상'; return; }
   try {
-    const r = await fetch('/api/' + (signupMode ? 'signup' : 'login'), J('POST', { user, password }));
+    const r = await fetch(API + '/api/' + (signupMode ? 'signup' : 'login'), J('POST', { user, password }));
     const b = await r.json();
     if (!r.ok) { $('#lgErr').textContent = b.error || '실패했습니다'; return; }
+    tok.set(b.token || '');
     location.reload();
   } catch (err) { $('#lgErr').textContent = err.message; }
 };
-$('#logoutBtn').onclick = async () => { await fetch('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
+$('#logoutBtn').onclick = async () => { await fetch(API + '/api/logout', { method: 'POST', headers: authH() }).catch(() => {}); tok.set(''); location.reload(); };
 
 /* ================================================================ boot */
 (async function boot() {

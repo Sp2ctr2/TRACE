@@ -16,8 +16,10 @@ sys.path.insert(0, ENG)
 from geom import ek_cmd
 UI = os.path.join(KIT, 'ui')
 args = sys.argv[1:]
-PORT = int(args[args.index('--port') + 1]) if '--port' in args else 8765
-HOST = args[args.index('--host') + 1] if '--host' in args else '127.0.0.1'
+PORT = int(args[args.index('--port') + 1]) if '--port' in args else int(os.environ.get('PORT', 8765))
+HOST = args[args.index('--host') + 1] if '--host' in args else os.environ.get('EK_HOST', '127.0.0.1')
+# a web page on another site (e.g. the GitHub Pages front end) may call this server: comma-separated origins
+CORS = [o.strip().rstrip('/') for o in os.environ.get('EK_CORS', '').split(',') if o.strip()]
 pos = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in ('--port', '--host', '--add-user'))]
 ROOT = os.path.abspath(pos[0] if pos else os.environ.get('EXAMKIT_WORK', os.path.join(os.getcwd(), 'WORK')))
 os.makedirs(ROOT, exist_ok=True)
@@ -398,21 +400,43 @@ class H(BaseHTTPRequestHandler):
         elif isinstance(body, str): body = body.encode()
         self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body)))
         extra = dict(extra or {}); extra.setdefault('Cache-Control', 'no-store')
+        org = (self.headers.get('Origin') or '').rstrip('/')
+        if org and (org in CORS or '*' in CORS):
+            extra['Access-Control-Allow-Origin'] = org; extra['Vary'] = 'Origin'
+            extra['Access-Control-Expose-Headers'] = 'X-Missing'
         for k, v in extra.items(): self.send_header(k, v)
         self.end_headers(); self.wfile.write(body)
 
     def body(self):
         n = int(self.headers.get('Content-Length') or 0)
+        if n > 150 << 20: raise ValueError('파일이 너무 큽니다 (150 MB까지)')
         return self.rfile.read(n) if n else b''
 
     def json_body(self):
         b = self.body(); return json.loads(b) if b else {}
 
     def session(self):
+        """cookie (same site), Authorization: Bearer (another site: Safari blocks third-party cookies) or
+        ?tok= (images / downloads opened by the browser itself)"""
         c = self.headers.get('Cookie') or ''
         m = re.search(r'(?:^|;\s*)ek_s=([\w\-]+)', c)
-        se = SESS.get(m.group(1)) if m else None
-        return (m.group(1), se['user']) if se and se.get('user') in ACC else (None, None)
+        tok = m.group(1) if m else None
+        a = self.headers.get('Authorization') or ''
+        if a.startswith('Bearer '): tok = a[7:].strip()
+        qm = re.search(r'[?&]tok=([\w\-]+)', self.path)
+        if qm: tok = qm.group(1)
+        se = SESS.get(tok) if tok else None
+        return (tok, se['user']) if se and se.get('user') in ACC else (None, None)
+
+    def do_OPTIONS(self):                                   # CORS preflight
+        org = (self.headers.get('Origin') or '').rstrip('/')
+        self.send_response(204)
+        if org and (org in CORS or '*' in CORS):
+            self.send_header('Access-Control-Allow-Origin', org); self.send_header('Vary', 'Origin')
+            self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
+            self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Filename')
+            self.send_header('Access-Control-Max-Age', '86400')
+        self.send_header('Content-Length', '0'); self.end_headers()
 
     def route(self, method):
         u = urllib.parse.urlparse(self.path); q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
@@ -456,7 +480,7 @@ class H(BaseHTTPRequestHandler):
             elif not check_user(name, pw):
                 time.sleep(0.6); return self.send(401, dict(error='이름 또는 비밀번호가 맞지 않습니다'))
             tok = new_session(name)
-            return self.send(200, dict(ok=True, user=name), extra={'Set-Cookie': f'ek_s={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000'})
+            return self.send(200, dict(ok=True, user=name, token=tok), extra={'Set-Cookie': f'ek_s={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000'})
         if USERS and P == ['logout'] and m == 'POST':
             tok, _ = self.session()
             with ALOCK:
@@ -518,10 +542,23 @@ class H(BaseHTTPRequestHandler):
                              {'Content-Disposition': "attachment; filename*=UTF-8''" + urllib.parse.quote(t + '.zip')})
         k = R[0]
         if k == 'upload' and m == 'POST':
-            fn = os.path.basename(urllib.parse.unquote(self.headers.get('X-Filename', '')))
-            if not re.fullmatch(r'[\w가-힣 .()\-]+\.(jpe?g|png|webp|tiff?|bmp|pdf)', fn, re.I): raise ValueError('지원 형식: jpg png webp tif bmp pdf')
+            fn = os.path.basename(urllib.parse.unquote(self.headers.get('X-Filename', '')).replace('\\', '/'))
+            stem, ext = os.path.splitext(fn); ext = ext.lower()
+            if ext not in ('.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp', '.pdf', '.heic', '.heif'):
+                raise ValueError('지원 형식: jpg png heic webp tif bmp pdf')
+            stem = re.sub(r'[^\w가-힣 .()\-]+', '_', stem).strip(' .') or 'page'
             os.makedirs(d + '/src', exist_ok=True)
-            open(d + '/src/' + fn, 'wb').write(self.body()); return self.send(200, dict(ok=True, src=src_files(d)))
+            data = self.body()
+            if ext in ('.heic', '.heif'):                    # iPhone photos: kept as JPEG (needs pillow-heif)
+                try:
+                    import io, pillow_heif; from PIL import Image
+                    pillow_heif.register_heif_opener(); im = Image.open(io.BytesIO(data)).convert('RGB')
+                    b = io.BytesIO(); im.save(b, 'JPEG', quality=95); data, ext = b.getvalue(), '.jpg'
+                except ImportError: raise ValueError('HEIC 사진은 JPG로 바꿔 올려 주세요 (서버에 pillow-heif 없음)')
+            # phones name every camera shot "image.jpg": never overwrite, number in upload order (sorts correctly)
+            out, k = stem + ext, 1
+            while os.path.exists(d + '/src/' + out): k += 1; out = f'{stem}_{k:02d}{ext}'
+            open(d + '/src/' + out, 'wb').write(data); return self.send(200, dict(ok=True, src=src_files(d)))
         if k == 'src' and m == 'DELETE':
             p = safe_path(d, 'src/' + R[1]); os.remove(p); return self.send(200, dict(ok=True, src=src_files(d)))
         if k == 'run' and m == 'POST':

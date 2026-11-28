@@ -25,7 +25,8 @@ examkit/ek setup          # 파이썬 패키지 · Playwright · 글꼴 9종 · 
 examkit/ek selftest       # SELFTEST PASS 확인 (5개 양식 × 사진/스캔/PDF, 약 2분)
 examkit/ek ui WORK        # 브라우저에서 http://127.0.0.1:8765
 ```
-Windows는 Git Bash 또는 WSL에서 실행. tesseract: macOS `brew install tesseract tesseract-lang`,
+Windows는 Git Bash에서 실행(Git for Windows). macOS·Windows·Linux 모두 GitHub Actions(`.github/workflows/examkit.yml`)에서
+setup → selftest → UI 테스트를 매 커밋 돌린다. tesseract: macOS `brew install tesseract tesseract-lang`,
 Windows는 UB-Mannheim 설치본(설치 시 Korean 선택).
 
 ## 0. 화면(UI)으로 쓰기 — `ek ui`
@@ -81,8 +82,8 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
   없으면 Tesseract kor+eng로 자동 대체) → 한글 줄은 스캔의 실제 빈칸 폭으로 띄어쓰기 재구성(줄마다 글자/단어 간격 자동 분리)
   → 줄 끝 연필 자국·`[뒷면 계속]` 제거 → 줄 앞 동그라미를 이미지로 감지해 ①~⑤ 복원, 배점 `[N점]` 자동 기입.
   신뢰도가 낮은 줄은 `«OCR? …»`로 표시(QA FAIL).
-  정확도(`ek ocreval`, 글자 오류율): 실제 영어 시험 3.3%(줄의 50%가 완전히 정확), 실제 국어 시험 7.1%(필기 많은 사진),
-  합성 사진·스캔 1.5~3.2%(줄의 61~84% 정확). 처음 Tesseract만 쓸 때는 각각 11% · 34%였다.
+  정확도(`ek ocreval`, 글자 오류율): 실제 영어 시험 3.0%(줄의 56%가 완전히 정확), 실제 국어 시험 6.5%(필기 많은 사진, 44%),
+  합성 사진·스캔 1.1~3.0%(줄의 71~88% 정확). 처음 Tesseract만 쓸 때는 각각 11% · 34%였다.
   수식은 OCR 대상이 아니므로 `$...$`로 직접 입력.
 * 수식: `$\dfrac{1}{\tan 30^\circ}$`, `$\sqrt{3}$`, `$x^2-5x+6=0$`, `$\overline{AB}$` (KaTeX, 한글 수식편집기와 비슷한 모양).
   한글 수식처럼 큰 분수는 `\dfrac`. 문자 그대로의 `$`는 `\$`. 문법 오류는 빨간 점선으로 표시되고 빌드 로그에 나온다.

@@ -444,7 +444,20 @@ def pp_respace(chars, band):
     gaps between words, so long horizontal strokes are taken out first"""
     b = (band < 140).astype(np.uint8)
     rule = cv2.morphologyEx(b, cv2.MORPH_OPEN, np.ones((1, max(8, int(1.2 * band.shape[0]))), np.uint8))
-    ink = (b & ~cv2.dilate(rule, np.ones((3, 1), np.uint8)).astype(bool)).any(0)
+    b = b & ~cv2.dilate(rule, np.ones((3, 1), np.uint8)).astype(bool)
+    rows = b.sum(1)                                    # only the line's own rows: strokes of the lines above /
+    if rows.max() > 0:                                 # below reaching into the band would fill the gaps
+        on = rows >= 0.15 * rows.max(); best = (0, 0, len(rows)); i = 0
+        while i < len(on):
+            if on[i]:
+                j = i
+                while j < len(on) and on[j]: j += 1
+                if j - i > best[0]: best = (j - i, i, j)
+                i = j
+            else: i += 1
+        b = b[max(0, best[1] - 1):best[2] + 1]
+    ink = b.any(0)
+    chars = [q for q in chars if q[1] not in '|']      # box rules read as '|' are not letters
     blanks = []
     for a, b in zip(chars, chars[1:]):
         lo, hi = int(round(a[0])), int(round(b[0]))

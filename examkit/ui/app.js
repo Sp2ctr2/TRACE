@@ -570,14 +570,15 @@ function drawStage(resetScroll) {
 }
 function wireSwipe() {
   const h = $('#stage .handle'); if (!h) return;
-  h.onmousedown = (e) => {
+  h.style.touchAction = 'none';
+  h.onpointerdown = (e) => {
     e.preventDefault(); e.stopPropagation(); const pgEl = h.parentElement;
     const mv = (ev) => {
       const r = pgEl.getBoundingClientRect(); S.swipe = Math.max(0, Math.min(100, (ev.clientX - r.left) / r.width * 100));
       h.style.left = S.swipe + '%'; pgEl.querySelector('img.swipe').style.clipPath = `inset(0 0 0 ${S.swipe}%)`;
     };
-    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); };
-    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
   };
 }
 /* pan: drag with the select tool (or hold Space) */

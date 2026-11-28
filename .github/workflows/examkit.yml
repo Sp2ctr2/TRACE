@@ -36,10 +36,15 @@ jobs:
         env: { SELFTEST_DIR: '${{ runner.temp }}/st' }
       - name: UI end-to-end in the installed Chrome/Chromium
         run: examkit/ek uitest chromium
+        env: { EK_UITEST_DIR: '${{ runner.temp }}/ui' }
       - name: keep self-test output on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: selftest-${{ matrix.os }}
-          path: ${{ runner.temp }}/st/*/log.txt
+          path: |
+            ${{ runner.temp }}/st/*/log.txt
+            ${{ runner.temp }}/ui/shots
+            ${{ runner.temp }}/ui/server.log
+            ${{ runner.temp }}/ui/ui/*/.ui_job_*.log
           if-no-files-found: ignore

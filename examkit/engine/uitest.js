@@ -11,7 +11,7 @@ const pw = require('./pw.js');
 const EK = path.join(KIT, 'ek');
 const ek = (args, opts) => process.platform === 'win32' ? [process.env.EK_BASH || 'bash', [EK.split(path.sep).join('/'), ...args], opts] : [EK, args, opts];
 const want = process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'firefox', 'webkit'];
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'examkit_uitest_'));
+const work = process.env.EK_UITEST_DIR ? (fs.mkdirSync(process.env.EK_UITEST_DIR, { recursive: true }), process.env.EK_UITEST_DIR) : fs.mkdtempSync(path.join(os.tmpdir(), 'examkit_uitest_'));
 const port = 8800 + Math.floor(Math.random() * 100);
 
 function log(...a) { console.log(...a); }
@@ -21,7 +21,8 @@ function log(...a) { console.log(...a); }
   const ST = path.join(work, 'st', 'pdfscan', 'run');
   if (!fs.existsSync(path.join(ST, 'src', '01.pdf'))) { log(st.stdout, st.stderr); throw new Error('selftest did not produce the sample PDF'); }
   const root = path.join(work, 'ui'); fs.mkdirSync(root); fs.mkdirSync(path.join(work, 'shots'));
-  const srv = spawn(...ek(['ui', root, '--port', String(port)], { stdio: 'ignore' }));
+  const srvLog = fs.openSync(path.join(work, 'server.log'), 'w');
+  const srv = spawn(...ek(['ui', root, '--port', String(port)], { stdio: ['ignore', srvLog, srvLog] }));
   await new Promise((r) => setTimeout(r, 1500));
   const results = {};
   try {
@@ -71,11 +72,20 @@ function log(...a) { console.log(...a); }
         const n = await p.$$eval('#jpgThumbs .thumb', (x) => x.length); if (n !== 2) throw new Error('expected 2 output pages, got ' + n);
         if (errs.length) throw new Error('browser errors: ' + errs.join(' | '));
         results[br] = 'PASS';
-      } catch (e) { results[br] = 'FAIL ' + e.message; await shot('fail'); }
+      } catch (e) {
+        const toast = await p.textContent('#toast').catch(() => '');
+        const logt = await p.textContent('#logBody').catch(() => '');
+        results[br] = 'FAIL ' + e.message.split('\n')[0] + (toast ? ` | 화면 알림: ${toast}` : '') + (errs.length ? ` | ${errs.join(' | ')}` : '')
+          + (logt ? `\n--- job log ---\n${logt.slice(-1500)}` : '');
+        await shot('fail');
+      }
       await b.close();
     }
   } finally { srv.kill(); }
   for (const [k, v] of Object.entries(results)) log(`  ${k.padEnd(9)} ${v}`);
+  if (Object.values(results).some((v) => v.startsWith('FAIL'))) {
+    try { log('--- server log ---\n' + fs.readFileSync(path.join(work, 'server.log'), 'utf8').slice(-3000)); } catch (e) { /* */ }
+  }
   const ok = Object.values(results).some((v) => v === 'PASS') && !Object.values(results).some((v) => v.startsWith('FAIL'));
   log(`UITEST ${ok ? 'PASS' : 'FAIL'}  (screenshots: ${path.join(work, 'shots')})`);
   process.exit(ok ? 0 : 1);

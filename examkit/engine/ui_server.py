@@ -39,7 +39,7 @@ def safe_path(d, rel):
 
 
 def pages(d):
-    return sorted(int(m.group(1)) for p in glob.glob(d + '/scan/w*.png') for m in [re.search(r'/w(\d+)\.png$', p)] if m)
+    return sorted(int(m.group(1)) for p in glob.glob(d + '/scan/w*.png') for m in [re.fullmatch(r'w(\d+)\.png', os.path.basename(p))] if m)
 
 
 def src_files(d):

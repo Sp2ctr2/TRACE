@@ -367,7 +367,7 @@
         else if (m.type === 'failed') rej(new Error(m.error));
         else if (m.type === 'infer') {
           infer(m.items).then((out) => {
-            const tr = []; out.forEach((o) => tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer));
+            const tr = []; out.forEach((o) => tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer, ...(o.kidx ? [o.kidx.buffer, o.kp.buffer] : [])));
             worker.postMessage({ type: 'inferred', id: m.id, out }, tr);
           }, (err) => worker.postMessage({ type: 'inferred', id: m.id, error: String(err && err.message || err) }));
         }

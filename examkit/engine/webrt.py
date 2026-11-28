@@ -173,8 +173,12 @@ async def _read_pending():
         res = await js.ekInfer(to_js([memoryview(a.view(np.uint8)) for a, _ in xs]), to_js([int(x.shape[3]) for _, x in part]),
                                to_js([c for _, c in xs]))
         for (k, _), r in zip(part, res):
-            _ekweb.CACHE[k] = (np.frombuffer(b(r.idx), np.int32).copy(), np.frombuffer(b(r.conf), np.float32).copy(),
-                               int(r.t), np.frombuffer(b(r.top), np.int32).copy(), np.frombuffer(b(r.topp), np.float32).copy())
+            v = (np.frombuffer(b(r.idx), np.int32).copy(), np.frombuffer(b(r.conf), np.float32).copy(),
+                 int(r.t), np.frombuffer(b(r.top), np.int32).copy(), np.frombuffer(b(r.topp), np.float32).copy())
+            if getattr(r, 'kidx', None) is not None:         # the best classes of every step (ppocr.reduce)
+                T = len(v[0])
+                v += (np.frombuffer(b(r.kidx), np.int32).copy().reshape(T, -1), np.frombuffer(b(r.kp), np.float32).copy().reshape(T, -1))
+            _ekweb.CACHE[k] = v
 
     room = asyncio.Semaphore(3)                            # lines in flight: about 3 x 64 (memory)
 

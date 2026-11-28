@@ -166,6 +166,9 @@ def find(o, lines, H, V, cols, y0, y1, line_h=30):
             if w < 70 or h < 70: continue
             dens = float(pic[b[1]:b[3], b[0]:b[2]].mean())
             if dens < 0.22: continue                               # mostly white: text, scribbles
+            c = o[b[1]:b[3], b[0]:b[2]]
+            shade = float(cv2.erode(((c >= 110) & (c <= 215)).astype(np.uint8), np.ones((5, 5), np.uint8)).mean())
+            if shade < 0.015 or (w * h < 40000 and shade < 0.025): continue   # strokes on white (handwriting), no grey areas
             out.append(tuple(int(v) for v in b))
     return out
 

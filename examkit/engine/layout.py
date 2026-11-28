@@ -338,7 +338,8 @@ def find_blanks(o, H, cols, boxes, ytop, exclude):
     out = []
     for L in H:
         if L['y'] < ytop or L['y'] > FRAME[3] - 10: continue
-        if any(abs(L['y'] - b['y0']) < 12 or abs(L['y'] - b['y1']) < 12 for b in boxes if L['x0'] >= b['x0'] - 20 and L['x1'] <= b['x1'] + 20): continue
+        if any(abs(L['y'] - b['y0']) < 12 or abs(L['y'] - b['y1']) < 12 for b in boxes
+               if min(L['x1'], b['x1']) - max(L['x0'], b['x0']) > 0.6 * (L['x1'] - L['x0'])): continue      # a box edge
         if any(e[0] - 10 <= L['x0'] and L['x1'] <= e[2] + 10 and e[1] - 10 <= L['y'] <= e[3] + 10 for e in exclude): continue
         for (a, c) in cols:
             if L['x0'] >= a - 20 and L['x1'] <= c + 20: break
@@ -510,7 +511,7 @@ def analyse(n):
         for r in rs:
             dk, npx = row_dark(o, I, r)
             hgt = r['bot'] - r['top']
-            if (dk < 0.06 and hgt < 22) or npx < 40 or (dk < 0.02 and npx < 1500):
+            if (dk < 0.06 and hgt < 22) or npx < 40 or (dk < 0.02 and npx < 1500) or r['r'] - r['l'] < 14:
                 masks.append((r['l'] - 4, int(r['top']) - 2, r['r'] + 4, int(r['bot']) + 2))
         if ci == len(cols) - 1 and rs:
             r = rs[-1]
@@ -534,7 +535,7 @@ def blocks_of(n, o, rs, bx, figs, x0, x1, ci, ncols, hdr):
 
     def inside(r):
         for k, B in enumerate(bx):
-            if B['y0'] - 4 <= r['y'] <= B['y1'] + 4 and B['x0'] - 10 <= r['l'] and r['r'] <= B['x1'] + 10: return k
+            if B['y0'] - 4 <= r['y'] <= B['y1'] + 4 and B['x0'] - 10 <= r['l'] < B['x1'] - 40: return k     # (pencil past the side: clipped)
         return None
     colr = int(np.percentile([r['r'] for r in rs if inside(r) is None] or [x1], 85))
     tag = []
@@ -578,7 +579,8 @@ def blocks_of(n, o, rs, bx, figs, x0, x1, ci, ncols, hdr):
         B['y0'] = int(max(a['top'] - 14, (lo + a['top']) / 2 + 1 if lo > -1e9 else -1e9))
         B['y1'] = int(min(c['bot'] + 14, (c['bot'] + hi) / 2 - 1 if hi < 1e9 else 1e9))
         if B['box'] is not None:                                          # inside the box rules
-            X = bx[B['box']]; B['y0'] = max(B['y0'], X['y0'] + 3); B['y1'] = min(B['y1'], X['y1'] - 3)
+            X = bx[B['box']]; B['y0'] = max(B['y0'], X['y0'] - 6); B['y1'] = min(B['y1'], X['y1'] + 6)   # (rules are not ink)
+        B['y0'] = min(B['y0'], int(a['top']) - 2); B['y1'] = max(B['y1'], int(c['bot']) + 2)      # a row cut by the range is lost
     for B in blocks:
         # the rows build will see: plain, else split (lines touching), whichever gives the drafted rows
         want = [r['y'] for r in B['rows']]

@@ -1,6 +1,6 @@
 """Per-line similarity between final render (m*.png) and original scan; lists worst lines."""
 import cv2, numpy as np, json, os, sys
-K = 1.115
+from geom import K, Y0, PW, PH, SH
 R = os.environ['EXAM'] + '/scan/'
 W = os.environ['EXAM']
 meta = json.load(open(W + '/meta.json')); boxes = json.load(open(W + '/boxes.json'))
@@ -13,8 +13,8 @@ for key, mt in meta.items():
     n = mt['n']
     if n not in O:
         O[n] = __import__('rowdet').apply_masks((cv2.imread(R + f'w{n}.png', 0) < 115).astype(np.float32), n)
-        m = cv2.resize(cv2.imread(W + f'/m{n}.png', 0), (1980, 2805))
-        m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, 70 - 70 / K]]), (1980, 2800), borderValue=255)
+        m = cv2.resize(cv2.imread(W + f'/m{n}.png', 0), (PW, PH))
+        m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, Y0 - Y0 / K]]), (PW, SH), borderValue=255)
         M[n] = (m < 140).astype(np.float32)
     x0 = int(mt['l']) - 6; x1 = int(mt['r']) + 6; y = mt['y']
     a = blur(O[n][int(y - 15):int(y + 15), x0:x1].sum(0)); b = blur(M[n][int(y - 15):int(y + 15), x0:x1].sum(0))

@@ -7,6 +7,7 @@ as w{n}_raw.png / wc{n}_raw.png, so the step is idempotent).
 Column ranges default to the two halves split at the detected divider.
 """
 import cv2, numpy as np, os, sys, glob, json
+import geom as G
 
 E = os.environ['EXAM']
 _g = lambda s: (lambda k: k / k.sum())(np.exp(-0.5 * (np.arange(-3 * s, 3 * s + 1) / s) ** 2))
@@ -74,11 +75,16 @@ def column_field(ink, cx0, cx1, y0, y1, H):
     return field, len(curves)
 
 
-def divider_x(g):
+def dividers(g):
+    """column divider x positions: a printed vertical rule near each profile divider, else the default"""
     b = (g < 150).astype(np.uint8)
     v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 120)))
-    cs = v[:, 900:1080].sum(0)
-    return int(np.argmax(cs)) + 900
+    out = []
+    for d in G.DIVX_DEFAULT:
+        a, c = max(0, int(d) - 90), min(g.shape[1], int(d) + 91)
+        cs = v[:, a:c].sum(0)
+        out.append(int(np.argmax(cs)) + a if cs.max() > 300 else int(d))
+    return out
 
 
 def run(n, cfg):
@@ -87,11 +93,15 @@ def run(n, cfg):
         os.rename(E + f'/scan/w{n}.png', raw); os.rename(E + f'/scan/wc{n}.png', rawc)
     g = cv2.imread(raw, 0); col = cv2.imread(rawc); H, W = g.shape
     ink = ink_of(g)
-    dx = cfg.get('divx') or divider_x(g)
-    y0 = cfg.get('y0', 80); y1 = cfg.get('y1', 2355)
+    dl = cfg.get('divx') or dividers(g)
+    dl = [dl] if isinstance(dl, (int, float)) else list(dl)
+    B = G.col_bounds(dl)
+    y0 = cfg.get('y0', int(G.CONTENT[1]) + 10); y1 = cfg.get('y1', int(G.CONTENT[3]) - 7)
+    pad = 7 if G.BORDER else -30                    # frameless: let the column reach into the margin
+    default_cols = [(max(0, int(B[i]) + (pad if i == 0 else 8)), min(W, int(B[i + 1]) - (pad if i == len(B) - 2 else 8))) for i in range(len(B) - 1)]
     mapy = np.tile(np.arange(H, dtype=np.float32)[:, None], (1, W)); mapx = np.tile(np.arange(W, dtype=np.float32)[None, :], (H, 1))
     info = []
-    for (a, c) in cfg.get('cols', [(95, dx - 8), (dx + 8, 1885)]):
+    for (a, c) in cfg.get('cols', default_cols):
         f, nr = column_field(ink, a, c, y0, y1, H)
         info.append(nr)
         if f is None: continue
@@ -101,7 +111,7 @@ def run(n, cfg):
         mapy[:, a:c] += f * t[None, :]
     cv2.imwrite(E + f'/scan/w{n}.png', cv2.remap(g, mapx, mapy, cv2.INTER_CUBIC, borderValue=255))
     cv2.imwrite(E + f'/scan/wc{n}.png', cv2.remap(col, mapx, mapy, cv2.INTER_CUBIC, borderValue=(255, 255, 255)))
-    print(f'page {n}: divider x={dx}, tracked rows per column {info}')
+    print(f'page {n}: dividers {dl}, tracked rows per column {info}')
 
 
 if __name__ == '__main__':

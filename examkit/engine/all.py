@@ -10,3 +10,6 @@ pages = [importlib.import_module(f"p{n}").page() for n in nums]
 open(E_ + "/exam.html", "w").write(page_html(pages))
 json.dump(META, open(E_ + "/meta.json", "w"))
 json.dump({str(k): v for k, v in MASKS.items()}, open(E_ + "/masks.json", "w"))
+json.dump({str(k): v for k, v in PAGECOLS.items()}, open(E_ + "/layout.json", "w"))
+import geom as _G
+json.dump(_G.info(), open(E_ + "/geom.json", "w"))

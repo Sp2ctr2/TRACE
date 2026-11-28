@@ -43,7 +43,22 @@ def rows(n,x0,x1,y0,y1,thr=6,minh=11):
         while len(segs)>1 and segs[-1][1]-segs[-1][0]<14 and segs[-1][0]-segs[-2][1]>22: segs.pop()
         rr=segs[-1][1]
         res.append(dict(y=(a+c)/2,top=a,bot=c,l=int(l+x0),r=int(rr+x0)))
-    return res
+    return merge_split(res)
+
+def merge_split(res):
+    """re-join a line that a tall formula split in two (numerator / denominator halves):
+    touching rows (gap <= 2px), both clearly shorter than a text line, merged height still normal"""
+    if len(res) < 3: return res
+    med = float(np.median([r['bot'] - r['top'] for r in res])); out = [res[0]]
+    for r in res[1:]:
+        p = out[-1]
+        if (r['top'] - p['bot'] <= 2 and p['bot'] - p['top'] < 0.8 * med and r['bot'] - r['top'] < 0.8 * med
+                and r['bot'] - p['top'] <= 1.7 * med):
+            out[-1] = dict(y=(p['top'] + r['bot']) / 2, top=p['top'], bot=r['bot'], l=min(p['l'], r['l']), r=max(p['r'], r['r']))
+            MERGES.append((p['top'], r['bot']))
+        else: out.append(r)
+    return out
+MERGES = []
 
 def segments(n,y,x0,x1,gap=36,half=15):
     """ink segments (x ranges) on the text row centred at y, separated by gaps > gap"""

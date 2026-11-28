@@ -1,102 +1,100 @@
-# examkit — 시험지 사진 → 손글씨 없는 원본 양식 PDF
+# examkit — 시험지 사진/스캔/PDF → 손글씨 없는 원본 양식 PDF
 
-필기된 시험지 사진을 받아, 원본(한글 프로그램) 양식과 같은 위치·자간으로 다시 조판한 PDF를 만든다.
-B4(257×364mm), 2단, 조선대학교부속중학교 정기시험 양식 기준.
-
-## 원샷
+필기된 시험지(폰 사진, 스캐너 이미지, PDF)를 받아 **원본과 같은 위치·자간·글꼴로 다시 조판한** 깨끗한 PDF를 만든다.
+학교·용지·단 수는 **프로필**로 바꾼다 (A4/B4/A3/B5/Letter, 1~3단, 테두리 유무, 하단 쪽번호·문구 양식).
+국어·영어·수학(수식)·과학 모두 같은 흐름.
 
 ```bash
-examkit/ek auto WORK/수학      # 사진(src/)만 넣고 실행
+examkit/ek setup                      # 컨테이너마다 1회: opencv, 글꼴 9종, KaTeX, OCR(tesseract kor+eng)
+examkit/ek profiles                   # 양식 목록
+examkit/ek new  WORK/수학 a4-2col      # 시험 폴더 + 프로필 지정  → 사진/PDF를 WORK/수학/src/ 에
+examkit/ek auto WORK/수학              # ★ 펴기→물결보정→레이아웃 초안→OCR 초안 → (검수 위해 멈춤, 종료코드 2)
+#   … c/p{n}.txt 검수(ocr=1 지우기), p{n}.py 박스/그림/마스크 확인 …
+examkit/ek auto WORK/수학              # 2회차: 빌드 → 엄격 QA → out/<title>.pdf + jpg
+examkit/ek selftest                    # 엔진 자체 점검 (SELFTEST PASS 여야 함)
 ```
-1회차: 설치 → 사진 펴기 → 자동 레이아웃 → `c/p{n}.txt` 초안 생성 후 **텍스트 입력 필요**로 멈춤(종료코드 2)
-→ «row i» 자리에 사진 보고 본문 입력, `[?점]` 채우기, `config.json`(제목·정답·배점) 입력
-2회차: 같은 명령 → 빌드 → **엄격 QA**. QA PASS 때만 결과물로 인정.
 
-## 엄격 QA (`ek qa`, build 마지막에 자동)  — FAIL 이 하나라도 있으면 종료코드 1
-* 미입력 «row»·[?점], 따옴표 짝(“ ” ‘ ’ 포함 총합 짝수), 감지 줄 수 ≠ 텍스트 줄 수
-* 글자가 박스 테두리·가운데 세로선·가로선에 닿거나 넘음
+## 1. 양식 프로필 (`profiles/*.json`, 자세히: `profiles/README.md`)
+
+| 프로필 | 용도 |
+|---|---|
+| `a4-1col` | A4 1단, 테두리 없음 (종이 가장자리 기준 펴기) |
+| `a4-2col` | A4 2단, 테두리 없음, 가운데 구분선 (기본값) |
+| `a4-2col-frame` | A4 2단, 인쇄된 외곽 테두리 기준 펴기 |
+| `b4-2col-frame` | B4 2단 테두리형 일반 양식 |
+| `scan-a4` | 이미 평평한 스캔본/PDF — 기울기만 보정 |
+| `cnu-b4` | 조선대학교부속중학교 정기시험 (B4, 하단 저작권 문구·`전체-쪽`·학교명·확인란) |
+
+`config.json`의 `"profile"`로 고르고, 시험마다 다른 값은 `"profile_override": {...}`로 덮어쓴다.
+새 학교 양식은 비슷한 프로필을 `"extends"`해서 테두리·단 구분선·하단 요소만 적으면 된다.
+
+## 2. 입력
+
+* `src/`에 쪽 순서대로: `01.jpg, 02.jpg …` 또는 PDF(모든 쪽 자동 분리). HEIC는 jpg로 변환해서.
+* 펴기 기준(anchor) — 프로필이 정함, `config.json`의 `"anchor"`로 바꿀 수 있음:
+  * `frame` 인쇄된 외곽 테두리 (구겨진 사진도 자동 인식. 실패하면 `paper`로 넘어가거나 corners.json 요청)
+  * `paper` 종이 가장자리 (테두리 없는 시험지)
+  * `scan` 스캐너/PDF: 기울기 보정 + 검은 여백 제거
+* 원근은 호모그래피로 먼저 제거하고 남은 휨만 Coons 패치로 편다 (기울어진 사진도 1px 수준).
+  흐리거나 옅은 사진은 잉크 대비를 자동으로 맞춘다.
+* 자동 인식이 틀린 쪽: `ek pts <dir> n out.png x,y …`로 모서리를 보고 `corners.json`에 `{"3": [[TL],[TR],[BR],[BL]]}`.
+* 구겨진 종이: `ek dewarp`(auto에 포함)가 단마다 글줄의 물결을 편다.
+
+## 3. 본문 입력 — `c/p{n}.txt` (문법 전체: `template/c/syntax.example.txt`)
+
+* `ek layout`이 단·박스·글줄을 찾아 블록과 `«row i»` 자리를 만들고, `ek ocr`이 그 자리를 OCR 초안으로 채운다.
+  **OCR 초안 블록에는 `ocr=1`이 붙고, 지우기 전까지 QA가 FAIL** — 반드시 원본과 대조한 뒤 지운다.
+  OCR은 영어는 거의 정확, 한글은 띄어쓰기·조사·원문자(①ⓐ)·수식이 자주 틀린다.
+* 수식: `$\dfrac{1}{\tan 30^\circ}$`, `$\sqrt{3}$`, `$x^2-5x+6=0$`, `$\overline{AB}$` (KaTeX, 한글 수식편집기와 비슷한 모양).
+  한글 수식처럼 큰 분수는 `\dfrac`. 문자 그대로의 `$`는 `\$`. 문법 오류는 빨간 점선으로 표시되고 빌드 로그에 나온다.
+* 글꼴: 블록 옵션 `font=` — `batang`(함초롬바탕, 기본) `dotum`(함초롬돋움) `myeongjo`(나눔명조≈신명조/휴먼명조)
+  `gothic`(나눔고딕) `noto-serif`(≈바탕) `noto-sans`(≈맑은 고딕) `times`(Times New Roman 메트릭) `arial`.
+  줄 안에서만 `^^Times^^`. 본문 기본 글꼴은 프로필 `fonts.body`.
+* `ek fontfit <dir>`: 글꼴 후보마다 시험지 전체를 렌더해 원본 글자 모양과 맞춰 보고, 블록별 최적 글꼴을 제안한다
+  (2점 이상 차이 날 때만 바꾸라고 표시). **제안일 뿐** — 확대 비교로 확인 후 적용.
+* 따옴표: 기본은 “ ” ‘ ’ 짝 맞춤. 원본이 곧은 따옴표면 블록에 `sq=1`.
+
+## 4. 페이지 구성 — `p{n}.py` (예: `template/p1.example.py`)
+
+`frame(n, total, cont=…, divx=…, divider_top=…)` 테두리·구분선·하단 요소(프로필),
+`rect` `hline` `vline` `bogi`(〈보기〉) `grid`(채점 기준 표) `label/rlabel` `blank`(빈칸 밑줄),
+`img(n, x0,y0,x1,y1, clean=[…])` 스캔에서 그림 잘라 넣기(연필 자국 지움), `mask(n, …)` 손글씨 영역 제외,
+`place_all(n, path)` 본문 배치. 정답 쪽: `from answers import answer_key; def page(): return answer_key()`
+(`config.json`: `answers`(숫자/문자열 "②,④"), `points`(선택), `essay`(서술형 예시답안), `answer_style` digit|circle).
+
+## 5. 엄격 QA (`ek qa`, build 마지막에 자동) — FAIL이 하나라도 있으면 종료코드 1
+
+* 미입력 `«row»`·`«OCR»`·`[?점]`, **검수 안 된 OCR 블록(ocr=1)**, 따옴표 짝, 감지 줄 수 ≠ 텍스트 줄 수
+* 글자가 박스 테두리·단 구분선·가로선에 닿거나 넘음
 * [점]이 단마다 한 세로줄이 아님(±3px), 선지 ①~⑤ 시작 위치 불일치(±4px)
-* 단어 간격 사라짐, 발문 번호 누락, 정답/배점 개수 ≠ 문항 수, 정답 값 1~5 밖, 시험지 [N점] ≠ config.points
-* 쪽 수 ≠ 사진 수
-* WARN(통과는 됨): 자간 −1.6 이하, 장평 0.86 미만, 글자 축소, 원본과 배치 차이 큰 줄(qa_lines.png에 위=내 것/아래=원본)
-* 박스 안쪽 여백은 엔진이 자동 적용(rect/bogi 그린 박스 기준 BOXPAD=12px, 단 경계도 동일) — cr/cl 수동 지정 불필요
+* 단어 간격 사라짐, 발문 번호 누락, 정답/배점 개수 ≠ 문항 수, 시험지 [N점] ≠ config.points, 쪽 수
+* WARN: 자간 매우 좁음, 장평 0.86 미만, 원본과 배치가 크게 다른 줄(`qa_lines.png`: 위=내 것/아래=원본)
 
-## 단계별 (수동 제어가 필요할 때)
+## 6. 사용자 요구사항 / 교훈 (반드시 지킬 것)
+
+* **원본과 같게**: 줄 위치·줄바꿈·박스 위치는 원본대로. 손글씨(○×, 빗금, 메모, 답, 확인란 도장)는 전부 제거, 인쇄된 밑줄/네모는 유지.
+* **자간 통일**: 같은 문단(일반 프로필: 블록, cnu-b4: 단 전체) 안에서는 글자간격을 고정하고 양쪽정렬은 단어 간격으로.
+  발문끼리, 선지끼리는 시험 전체에서 같은 자간. 띄어쓰기가 사라지면 안 됨.
+* **선지**: ①~⑤ 시작 위치 한 줄, 둘째 줄은 일정한 들여쓰기. **[N점]**: 단마다 같은 세로 위치.
+* **박스**: 글자가 테두리에 닿거나 넘으면 안 됨 (엔진이 BOXPAD=12px 자동 적용).
+* **너무 긴 줄**: 글자를 쥐어짜지 말 것 — 발문·지문 모두 장평(scaleX)으로, 글자 높이는 유지.
+* **수식**: 한글 수식편집기 모양(분수 막대 얇게, 근호 정확히). x, y 같은 변수는 수식 안에서만 이탤릭.
+* 결과는 PDF + JPG 둘 다. 파일명은 사용자가 정한 이름(config.title). 정답은 받은 정답지 그대로 마지막 쪽에.
+* 마지막에 반드시 전 쪽을 원본과 나란히(`ek check`) 확인하고, 어색한 곳은 고친 뒤 보낸다.
+* **시험 내용·PDF는 저장소에 커밋하지 않는다** (킷 코드만). 시험 폴더는 scratchpad 아래.
+
+## 7. 단계별 명령
 
 ```bash
-examkit/ek setup                      # 컨테이너마다 1회: opencv + 폰트(함초롬바탕/나눔고딕)
-examkit/ek new  WORK/수학              # 시험 폴더 생성 (WORK는 scratchpad 아래)
-cp 사진들 WORK/수학/src/01.jpg ...      # 쪽 순서대로 이름 붙이기
-examkit/ek warp WORK/수학              # 사진 펴기 → scan/w{n}.png (자동 테두리 인식)
-examkit/ek layout WORK/수학            # ★ 자동 분석 → p{n}.py / c/p{n}.txt 초안 생성
-                                      #   (단 구분선·박스·〈보기〉·글줄·짧은줄{n}·[점] 자리 자동,
-                                      #    확실하지 않은 박스는 '# candidate' 주석 → grid 보고 확인)
-examkit/ek grid WORK/수학              # 좌표 격자 이미지 → 박스·단 위치 확인
-examkit/ek boxes WORK/수학 3           # 3쪽의 괘선(박스/세로선) 좌표 목록
-examkit/ek rows WORK/수학 3 110 975 90 2340   # 영역 안 글줄 y/좌/우 목록
-#  → c/p{n}.txt 의 «row i» 자리에 사진 보고 텍스트 입력, [?점] 숫자 채우기
-#  → p1.py 머리말 제목/과목/날짜, config.json(제목·정답·배점) 채우기
-examkit/ek quick WORK/수학             # 빠른 미리보기 (m{n}.png)
-examkit/ek build WORK/수학             # 전체 파이프라인 → out/<title>.pdf + jpg
-examkit/ek check WORK/수학             # 줄별 대조 시트 (위=내 것, 아래=원본)
-examkit/ek score WORK/수학             # 원본과 가장 안 맞는 줄 목록
+ek warp|dewarp|layout|ocr <dir> [pages]   ek grid <dir>   ek boxes <dir> n   ek rows <dir> n x0 x1 y0 y1
+ek quick <dir> (미리보기 m*.png)   ek check <dir> [n] (단별 대조 시트)   ek score <dir>   ek fontfit <dir> [fonts]
+ek build <dir> [name]   ek qa <dir>   ek selftest [a4photo b4frame pdfscan]
 ```
 
-* 자동 테두리 인식이 실패하면 `corners.json`에 `{"3": [[TLx,TLy],[TRx,TRy],[BRx,BRy],[BLx,BLy]]}` (원본 사진 픽셀) 추가.
-* `build`가 `[p3 R] rows 34 vs lines 33` 같은 경고를 내면: 그 블록의 감지된 줄 수와 텍스트 줄 수가 다르다.
-  `ek rows`로 보고 `skip=`(연필 자국 등 잘못 잡힌 줄 제외)나 블록 y범위를 조정, 또는 고정 위치 `{y=..,x=..}` 사용.
+## 8. 내부 구조
 
-## 구겨진 사진 / 영어 시험 (추가 기능)
-
-* `ek warp` 는 테두리 선을 따라가며(track) 휜 테두리까지 펴고, `ek dewarp <dir>` 는 단마다 글줄 물결을 펴서
-  `scan/w{n}.png` 를 덮어쓴다(원본은 `w{n}_raw.png`). 자동 테두리가 틀리면 `ek pts <dir> n out.png x,y …`로 모서리 확인 후 corners.json.
-* 손글씨 영역: `mask(n, x0,y0,x1,y1)` — 줄 감지·QA 비교에서 제외(빈칸에 쓴 답, ○×, 화살표 등).
-* 그림: `img(n, x0,y0,x1,y1, clean=[(..)])` — 스캔에서 잘라 넣음. clean 영역의 연필 자국은 주변 배경으로 메움(inpaint).
-* 빈칸/라벨: `blank(x0,x1,y)`, `label(x,y,text,size,cls,center)`, `rlabel(xr,y,…)`.
-* 채점 기준 표: `grid(x0,x1,[y행선…],cols=[x열선], head=True)` (머리줄 회색).
-* 블록 옵션: `font=times|gothic` (블록 글꼴, 자간 통일은 단+글꼴 단위), `sq=1` (곧은 따옴표 ' " 그대로),
-  `size=N`. 줄 옵션 `tab=x1/x2`(탭 칸 시작), `tw=w1/w2`(칸 최대 폭), `ls=`, `ws=`.
-* 인라인: `//기울임//`, `^^Times 글꼴^^`, `__밑줄__`, `**굵게**`, ` ¦ ` 탭 구분.
-* 영어 선지는 시험 전체에서 글꼴별 하나의 자간으로 통일(QENG), 선지 둘째 줄 들여쓰기는 블록 단위로 통일.
-* 원본 지문 자체가 따옴표 짝이 안 맞으면 c/p{n}.txt 첫 줄에 `% qa-ignore-quotes`.
-* 글꼴 판정: 영어 블록이 바탕보다 원본 폭이 좁으면 Times 계열 — 빌드 후 chars.json/meta.json 으로 비교.
-
-## 시험 폴더 구조
-
-```
-config.json      title(=PDF 파일명), school, answers[], points[], answer_sub
-src/             원본 사진 (정렬 순서 = 쪽 순서)
-scan/            펴진 이미지 (warp 결과)
-p1.py … pN.py    쪽 레이아웃: frame/header/rect/bogi/vline + place_all
-c/p1.txt …       본문 텍스트 (문법은 template/c/p1.txt 주석 참고)
-p{N+1}.py        정답 쪽:  from answers import answer_page; def page(): return answer_page()
-out/             결과 PDF/JPG
-```
-
-엔진 함수 (engine/build.py):
-`frame(n, total, divider_top, cont, divx, cont_y)` 쪽 테두리·가운데 세로선·하단 저작권/쪽번호/학교/확인란,
-`header(title, subj, date)` 1쪽 머리말, `rect(x0,y0,x1,y1,bw,top=True)`, `bogi(x0,y_title,x1,y_bottom,gap,tx)` 〈보기〉 박스,
-`hline/vline`, `place_all(n, path)` 텍스트 배치.
-
-## 사용자 요구사항 / 교훈 (반드시 지킬 것)
-
-* **원본과 같게**: 줄 위치·줄바꿈·박스 위치는 원본 사진 그대로. 손글씨(○×, 빗금, 메모, 확인란 도장)는 전부 제거, 인쇄된 밑줄/네모는 유지.
-* **자간 통일**: 같은 단 안에서는 글자간격을 고정하고 양쪽정렬은 단어 간격으로 맞춘다. 줄마다 자간이 달라 보이면 실패.
-  발문·선지는 모든 문제에서 같은 자간(QLS/QWS). 띄어쓰기가 사라지면 안 됨(단어간격 최소값).
-* **선지**: ①~⑤ 시작 위치가 한 줄로 맞아야 함, 번호 뒤 간격 일정, 둘째 줄은 일정한 들여쓰기. 살짝 오른쪽으로 쏠려 보였음 → CHDX=-4.
-* **[N점]**: 단마다 같은 세로 위치.
-* **박스**: 글자가 테두리에 닿거나 넘으면 안 됨 → 블록에 `cr=`/`cl=` 지정. 쪽 테두리와 겹치는 박스 윗선은 `top=False`.
-* **너무 긴 줄**: 글자를 쥐어짜지 말 것. 발문은 글자 크기를 살짝 줄이고, 지문은 장평(scaleX)으로 맞춘다.
-* **따옴표**: “ ” ‘ ’ 짝이 줄을 넘어가도 맞아야 함 (parse에서 파일 단위로 처리).
-* 결과는 PDF + (데이터 아끼라고 하면) JPG 둘 다 보낸다. 파일명은 사용자가 지정한 이름(config.title).
-* 시험지는 저작권 표시가 있으니 **시험 내용·PDF는 저장소에 커밋하지 않는다** (이 킷 코드만 커밋).
-
-## 파이프라인 내부 (build)
-
-1. `all.py`  p*.py → exam.html, meta.json (줄 역할: stem/choice/text)
-2. `raw.js`  자간 0으로 렌더 → 글자별 위치(chars.json)
-3. `opt2.py` 줄마다 원본 잉크 프로파일과 맞는 자간/단어간격/시작x 탐색 → place.json
-4. `render.js` + `measure.py` ×3  원본과 비교해 줄 시작·끝 목표(targets.json), 세로 보정(corr.json)
-5. 최종 렌더 → PDF (Chromium print), pdftoppm → JPG
-
-K=1.115: 원본 사진 비율(약 A4)을 B4 세로로 늘리는 계수. 모든 y좌표는 scan 픽셀 기준으로 쓰고 엔진이 늘린다.
+* 좌표는 모두 **스캔 픽셀**(펴진 사진, 가로 1980). 출력 쪽 = 스캔 × 세로배율 K (일반 프로필 K=1, cnu-b4 K=1.115). `engine/geom.py`.
+* build: `all.py`(p*.py → exam.html, meta/masks/layout.json) → `raw.js`(자간 0 렌더, 글자 위치) → `opt2.py`(줄마다 원본 잉크와
+  맞는 자간/단어간격/시작 x) → `render.js`+`measure.py` ×4(위치 보정) → 최종 렌더 → PDF(Chromium) → JPG → `qa.py`.
+* `selftest.py`: 합성 시험지(한글·영어·수식·박스·선지·배점)를 실제처럼 찍은 사진(원근·휨·조명·연필)과 기울어진 PDF로 만들어
+  전 과정을 돌리고 원본과 비교. 통과 기준은 실제로 납품한 영어 시험(문자 위치 중앙값 4.7px, 잉크 일치 0.75)보다 엄격.

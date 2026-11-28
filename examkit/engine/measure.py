@@ -1,7 +1,7 @@
 """Compare rendered lines with the original scan and update corr.json.
 corr[key] = [dx, dy, dw, abs_width_for_n_lines]"""
 import cv2, numpy as np, json, os, sys
-K = 1.115
+from geom import K, Y0, PW, PH, SH
 R = os.environ['EXAM'] + '/scan/'
 W = os.environ['EXAM']
 meta = json.load(open(W + '/meta.json'))
@@ -26,9 +26,9 @@ def orig(n):
 def mine(n):
     if n not in _m:
         m = cv2.imread(W + f'/m{n}.png', 0)
-        m = cv2.resize(m, (1980, 2805))
+        m = cv2.resize(m, (PW, PH))
         # unstretch to original coords
-        m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, 70 - 70 / K]]), (1980, 2800), borderValue=255)
+        m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, Y0 - Y0 / K]]), (PW, SH), borderValue=255)
         b = (m < 140).astype(np.uint8)
         v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 45)))
         h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
@@ -64,7 +64,7 @@ PASS = []
 for key, mt in meta.items():
     if key not in boxes: continue
     n = mt['n']; bx = boxes[key]
-    by0 = 70 + (bx['y0'] - 70) / K; by1 = 70 + (bx['y1'] - 70) / K
+    by0 = Y0 + (bx['y0'] - Y0) / K; by1 = Y0 + (bx['y1'] - Y0) / K
     me = extent(mine(n), bx['x0'] - 3, bx['x1'] + 3, by0 - 2, by1 + 2)
     if me is None: continue
     myc = (me['t'] + me['b']) / 2
@@ -109,9 +109,11 @@ for key, mt in meta.items():
 
 # --- snap left/right edges to per-column clusters (removes pencil-mark noise)
 from collections import defaultdict
+import geom as _G
+_PB = _G.page_cols()
 grpL = defaultdict(list); grpR = defaultdict(list)
 for p in PASS:
-    side = (p['mt']['n'], p['mt']['x0'] > 985)
+    side = (p['mt']['n'], _G.col_of(p['mt']['x0'] + 5, _PB.get(p['mt']['n'], _G.col_bounds())))
     if p['kind'] in ('j', 'n', 'L') and not p['mt']['fx']: grpL[side].append(p['ol'])
     if p['kind'] == 'j' and p['orr'] is not None and not p['mt']['fr']: grpR[side].append(p['orr'])
 CL = {k: snap_clusters(v, 4, 3) for k, v in grpL.items()}

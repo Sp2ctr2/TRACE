@@ -1,12 +1,13 @@
 import cv2,numpy as np,json,sys
 import os
-K=1.115; E=os.environ['EXAM']; R=E+'/scan/'
+from geom import K, Y0, PW, PH, SH
+E=os.environ['EXAM']; R=E+'/scan/'
 meta=json.load(open(E+'/meta.json'))
 rows=[]
 for key in sys.argv[2:]:
     mt=meta[key]; n=mt['n']; y=mt['y']
     o=cv2.imread(R+f'wc{n}.png')[int(y-20):int(y+20),int(mt['x0'])-10:int(mt['x1'])+15]
-    m=cv2.resize(cv2.imread(E+f'/m{n}.png'),(1980,2805)); ys=70+(y-70)*K
+    m=cv2.resize(cv2.imread(E+f'/m{n}.png'),(PW,PH)); ys=Y0+(y-Y0)*K
     mm=m[int(ys-20*K):int(ys+20*K),int(mt['x0'])-10:int(mt['x1'])+15]; mm=cv2.resize(mm,(o.shape[1],o.shape[0]))
     lab=np.full((14,o.shape[1],3),255,np.uint8); cv2.putText(lab,key,(2,12),0,.4,(0,0,255),1)
     rows+= [lab,mm,o]

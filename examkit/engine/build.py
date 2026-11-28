@@ -4,13 +4,41 @@ import rowdet as _rd
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W = os.environ["EXAM"]
 B = KIT + "/vendor"
-CFG = json.load(open(W + "/config.json")) if os.path.exists(W + "/config.json") else {}
-K = 1.115
-def Y(y): return 70 + (y - 70) * K
+import geom as G
+from geom import K, Y, PW, PROFILE
+CFG = G.CFG
 CIR = "①②③④⑤"
 CORR = json.load(open(W + "/corr.json")) if os.path.exists(W + "/corr.json") else {}
 
+_MATH = {'proc': None, 'cache': None}
+def _math_html(tex):
+    """KaTeX HTML for a TeX snippet (persistent node process + on-disk cache)"""
+    if _MATH['cache'] is None:
+        p = W + '/.math_cache.json'
+        _MATH['cache'] = json.load(open(p)) if os.path.exists(p) else {}
+        import atexit
+        atexit.register(lambda: json.dump(_MATH['cache'], open(p, 'w')))
+    c = _MATH['cache']
+    if tex not in c:
+        import subprocess
+        if _MATH['proc'] is None:
+            _MATH['proc'] = subprocess.Popen(['node', os.path.join(KIT, 'engine', 'katex_render.js')], stdin=subprocess.PIPE,
+                                             stdout=subprocess.PIPE, text=True, bufsize=1)
+        pr = _MATH['proc']; pr.stdin.write(json.dumps({'tex': tex}) + '\n'); pr.stdin.flush()
+        c[tex] = json.loads(pr.stdout.readline())
+        if 'matherr' in c[tex]: print(f'[math] TeX error in ${tex}$', file=sys.stderr)
+    return c[tex]
+
 def inline(s):
+    maths = []
+    def _keep(m):
+        maths.append(m.group(1)); return f'\ue100{len(maths) - 1}\ue101'
+    s = re.sub(r'(?<!\\)\$(.+?)(?<!\\)\$', _keep, s)          # $...$ = math (\$ = literal dollar)
+    s = s.replace('\\$', '$')
+    s = _inline(s)
+    return re.sub('\ue100(\\d+)\ue101', lambda m: '<span class="mth">' + _math_html(maths[int(m.group(1))]) + '</span>', s)
+
+def _inline(s):
     s = s.replace('......', '\u2026\u2026')
     s = s.replace("'", '\u2019')
     s = H.escape(s, quote=False)
@@ -28,6 +56,12 @@ def inline(s):
 META = {}
 ROLE = {}
 QLS, QWS, CHDX = 0.6, 5.0, -4.0
+SCOPE = PROFILE.get('spacing', 'column' if G.PROFILE_NAME == 'cnu-b4' else 'block')
+def _bkey(k):
+    """spacing group of a line key: its column ('1:L') or its block ('1:L3')"""
+    pg, rest = k.split(':', 1)
+    if SCOPE == 'block': return pg + ':' + (rest.rsplit('.', 1)[0] if '.' in rest else re.sub(r'\d+$', '', rest))
+    return pg + ':' + rest[0]
 def _blocks():
     import numpy as _np
     from collections import defaultdict as _dd
@@ -37,15 +71,15 @@ def _blocks():
     g = _dd(list); gj = _dd(list); allv = []
     for k, v in P.items():
         if v['sc'] >= 0.85 and k in Mt and Mt[k]['kind'] in ('n', 'j'):
-            bk = k.split(':')[0] + ':' + k.split(':')[1][0] + ('|' + Mt[k]['font'] if Mt[k].get('font') else '')
+            bk = _bkey(k) + ('|' + Mt[k]['font'] if Mt[k].get('font') else '')
             if Mt[k]['kind'] == 'n': g[bk].append((v['ls'], v['ws'])); allv.append((v['ls'], v['ws']))
             gj[bk].append(v['ls'])
     dflt = (float(_np.median([a for a, _ in allv])), float(_np.median([w for _, w in allv])))
     out = {}
     for bk, vs in g.items():
-        if len(vs) >= 4: out[bk] = (float(_np.median([a for a, _ in vs])), max(2.0, float(_np.median([w for _, w in vs]))))
+        if len(vs) >= (4 if SCOPE == 'column' else 1): out[bk] = (float(_np.median([a for a, _ in vs])), max(2.0, float(_np.median([w for _, w in vs]))))
     for bk, vs in gj.items():
-        if bk not in out and len(vs) >= 4: out[bk] = (float(_np.median(vs)), dflt[1])
+        if bk not in out and len(vs) >= (4 if SCOPE == 'column' else 2): out[bk] = (float(_np.median(vs)), dflt[1])
     return out, dflt
 BLK, BLKD = _blocks()
 def _eng_choice():
@@ -63,6 +97,17 @@ def _eng_choice():
         if sum(c.isascii() and c.isalpha() for c in t) / max(1, len(t)) > 0.5: g[mt.get('font') or ''].append((v['ls'], v['ws']))
     return {f: (float(_np.median([a for a, _ in L])), max(3.0, float(_np.median([w for _, w in L])))) for f, L in g.items() if len(L) >= 4}
 QENG = _eng_choice()
+def _role_spacing():
+    """generic profiles: one spacing for all stems and one for all choices, measured on the scan"""
+    import numpy as _np
+    try: P = json.load(open(W + '/place.json')); Mt = json.load(open(W + '/meta.json'))
+    except Exception: return {}
+    out = {}
+    for role in ('stem', 'choice'):
+        v = [(p['ls'], p['ws']) for k, p in P.items() if Mt.get(k, {}).get('role') == role and p['sc'] >= 0.85]
+        if len(v) >= 3: out[role] = (float(_np.median([a for a, _ in v])), max(2.0, float(_np.median([w for _, w in v]))))
+    return out
+QROLE = {} if G.PROFILE_NAME == 'cnu-b4' else _role_spacing()
 def _is_eng(html):
     t = re.sub(r'<[^>]+>', '', html)
     return sum(c.isascii() and c.isalpha() for c in t) / max(1, len(t)) > 0.5
@@ -71,11 +116,13 @@ def _prcol():
     from collections import defaultdict as _dd
     try: Mt = json.load(open(W + '/meta.json'))
     except Exception: return {}
-    g = _dd(list)
+    g = _dd(list); PB = G.page_cols()
     for k, v in TGT.items():
-        if k.endswith('p') and 'pr' in v and Mt.get(k[:-1], {}).get('role') == 'stem': g['R' if v['pr'] > 1300 else 'L'].append(v['pr'])
-    med = {s: float(_np.median(v)) for s, v in g.items()}
-    return {f"{n}{s}": med[s] for n in range(1, 11) for s in med}
+        if k.endswith('p') and 'pr' in v and Mt.get(k[:-1], {}).get('role') == 'stem':
+            g[G.col_of(v['pr'] - 30, PB.get(int(k.split(':')[0]), G.col_bounds()))].append(v['pr'])
+    return {c: float(_np.median(v)) for c, v in g.items()}
+def _prc(xr):
+    return PRCOL.get(G.col_of(xr - 30, PAGEB[0]), xr)
 TGT = json.load(open(W + '/targets.json')) if os.path.exists(W + '/targets.json') else {}
 PRCOL = _prcol()
 FS = float(os.environ.get('FS', 32/30))
@@ -93,12 +140,12 @@ def textline(x, yc, html, w=None, size=30, cls="", key="", meta=None):
     if tg and 'tl' in tg and 'nopl' not in cls and meta is not None:
         pl = PLACE.get(key) or {}
         kind = 'j' if 'j' in cls.split() else ('s' if 'shr' in cls.split() else 'n')
-        bk = key.split(':')[0] + ':' + key.split(':')[1][0]
+        bk = _bkey(key)
         _f = CURF[0]
         ls, ws = BLK.get(bk + ('|' + _f if _f else ''), BLK.get(bk, BLKD))
         role = ROLE.get(key, 'text')
         ws = max(ws, 4.0)
-        if role in ('stem', 'choice'): ls, ws = QLS, QWS
+        if role in ('stem', 'choice'): ls, ws = QROLE.get(role, (QLS, QWS))
         if role == 'choice' and _is_eng(html): ls, ws = QENG.get(_f or '', (ls, ws))
         if role == 'choice' and tg['tl'] is not None: tg = dict(tg, tl=tg['tl'] + CHDX)
         xl = tg['tl'] if tg['tl'] is not None else x
@@ -107,10 +154,10 @@ def textline(x, yc, html, w=None, size=30, cls="", key="", meta=None):
             for (rx0, ry0, rx1, ry1) in RECTS:
                 if ry0 + 5 < _y < ry1 - 5 and rx0 - 15 <= xl <= rx1:
                     xl = max(xl, rx0 + BOXPAD); tg = dict(tg, tr=min(tg['tr'], rx1 - BOXPAD)); break
-            colr = (DIVX[0] - BOXPAD) if xl < DIVX[0] else (1892 - BOXPAD)
+            colr = min(bb for bb in PAGEB[0] if bb > xl + 20) - BOXPAD if any(bb > xl + 20 for bb in PAGEB[0]) else G.CONTENT[2] - BOXPAD
             tg = dict(tg, tr=min(tg['tr'], colr))
         _pp = TGT.get(key + 'p', {}).get('pr')
-        if _pp: _pp = PRCOL.get(key.split(':')[0] + ('R' if _pp > 1300 else 'L'), _pp)
+        if _pp: _pp = _prc(_pp)
         tr = tg["tr"] if kind != "s" else ((_pp - 89) if _pp else tg["tr"])
         if kind == 's': kind = 'n'
         cls2 = " ".join(c_ for c_ in cls.split() if c_ not in ('j', 'mx', 'shr')) + " fin"
@@ -140,12 +187,14 @@ def rtext(xr, yc, html, size=30, cls="", key="", meta=None):
     c = CORR.get(key, [0, 0, 0]); xr += c[0]; yc += c[1]
     if key in TGT and 'pr' in TGT[key]:
         xr = TGT[key]['pr']
-        if ROLE.get(key[:-1]) == 'stem': xr = PRCOL.get(key.split(':')[0] + ('R' if xr > 1300 else 'L'), xr)
+        if ROLE.get(key[:-1]) == 'stem': xr = _prc(xr)
     top = Y(yc) - size * 0.56
-    return f'<div class="ln ra {cls}" data-id="{key}" style="right:{1980 - xr:.1f}px;top:{top:.1f}px;font-size:{size}px">{html}</div>'
+    return f'<div class="ln ra {cls}" data-id="{key}" style="right:{PW - xr:.1f}px;top:{top:.1f}px;font-size:{size}px">{html}</div>'
 
 RECTS = []
-DIVX = [984]
+DIVX = [G.DIVX_DEFAULT[0] if G.DIVX_DEFAULT else G.CONTENT[2]]
+PAGEB = [G.col_bounds()]          # column boundaries of the page being built
+PAGECOLS = {}                     # n -> boundaries (dumped to layout.json by all.py)
 BOXPAD = 12
 def rect(x0, y0, x1, y1, bw=2.5, cls="", top=True, track=True, fill=None, bot=True):
     if track: RECTS.append((x0, y0, x1, y1))
@@ -194,7 +243,7 @@ def label(x, y, text, size=30, cls="", center=False):
     return f'<div class="ln {cls}" style="left:{x}px;top:{Y(y) - size*FS*0.56:.1f}px;font-size:{size*FS:.2f}px">{inline(text)}</div>'
 
 def rlabel(xr, y, text, size=30, cls=""):
-    return f'<div class="ln ra {cls}" style="right:{1980-xr}px;top:{Y(y) - size*FS*0.56:.1f}px;font-size:{size*FS:.2f}px">{inline(text)}</div>'
+    return f'<div class="ln ra {cls}" style="right:{PW-xr}px;top:{Y(y) - size*FS*0.56:.1f}px;font-size:{size*FS:.2f}px">{inline(text)}</div>'
 
 def vline(x, y0, y1, bw=2.5):
     return f'<div class="vl" style="left:{x}px;top:{Y(y0):.1f}px;height:{(y1-y0)*K:.1f}px;border-left-width:{bw}px"></div>'
@@ -220,16 +269,39 @@ def bogi(x0, y0, x1, y1, title="〈 보 기 〉", tx=None, gap=None, bw=2.5, siz
     s += f'<div class="ln" style="left:{tx - gap/2}px;width:{gap}px;text-align:center;top:{Y(y0) - size*0.56:.1f}px;font-size:{size}px">{title}</div>'
     return s
 
-def frame(n, total, divider_top=70, cont=None, divx=984, cont_y=2290):
-    RECTS.clear(); DIVX[0] = divx
-    s = rect(88, 70, 1892, 2362, 4, track=False)
-    s += vline(divx, divider_top, 2362, 3)
-    if cont: s += rtext(1860, cont_y, f'[{cont}]', 34, "gb", key=f"{n}:cont")
-    s += textline(165, 2417, '* 이 시험문제는 저작권법에 의해 보호받는 저작물이므로 전재와 복제가', 703, size=24, cls="g j", key=f"{n}:f1")
-    s += textline(165, 2446, '금지되며, 이를 어길시 저작권법에 의거 처벌될 수 있습니다.', 575, size=24, cls="g j", key=f"{n}:f2")
-    s += f'<div class="ln g" style="left:0;width:1950px;text-align:center;top:{Y(2459)-18:.1f}px;font-size:32px">{total}-{n}</div>'
-    s += textline(1404, 2430, CFG.get('school', '조선대학교부속중학교'), 274, size=31, cls="g j", key=f"{n}:school")
-    s += f'<div class="stamp" style="left:1700px;top:{Y(2376):.1f}px;height:{114*K:.1f}px"><div>확인란</div></div>'
+def _deco(el, n, total):
+    """one profile decoration element (footer text, page number, stamp box, rule, image)"""
+    fmt = lambda t: t.format(n=n, total=total, school=CFG.get('school') or PROFILE.get('school', ''), title=CFG.get('title', ''), subject=CFG.get('subject', ''))
+    t = el.get('t', 'text'); size = el.get('size', 30)
+    if t == 'text':
+        return textline(el['x'], el['y'], fmt(el['text']), el.get('w'), size=size, cls=el.get('cls', 'g'), key=f"{n}:{el.get('key', 'd%d' % el['y'])}")
+    if t == 'center':
+        x0, x1 = el.get('x0', 0), el.get('x1', PW)
+        return (f'<div class="ln {el.get("cls", "g")}" style="left:{x0}px;width:{x1 - x0}px;text-align:center;'
+                f'top:{Y(el["y"]) - el.get("dy", size * 0.56):.1f}px;font-size:{size}px">{inline(fmt(el["text"]))}</div>')
+    if t == 'right':
+        return rlabel(el['x'], el['y'], fmt(el['text']), size, el.get('cls', 'g'))
+    if t == 'stamp':
+        return f'<div class="stamp" style="left:{el["x"]}px;top:{Y(el["y"]):.1f}px;height:{el["h"]*K:.1f}px"><div>{el.get("label", "확인란")}</div></div>'
+    if t == 'hline': return hline(el['x0'], el['x1'], el['y'], el.get('bw', 2.5))
+    if t == 'rect': return rect(*el['rect'], el.get('bw', 2.5), track=False)
+    raise ValueError('unknown decoration ' + t)
+
+def frame(n, total, divider_top=None, cont=None, divx=None, cont_y=None, divider=True, footer=True):
+    """page decorations from the profile: outer border, column divider(s), continuation label, footer"""
+    P = PROFILE; RECTS.clear()
+    bd = P.get('border'); top = (bd['rect'][1] if bd else G.CONTENT[1]); bot = (bd['rect'][3] if bd else G.CONTENT[3])
+    dl = G.DIVX_DEFAULT if divx is None else ([divx] if isinstance(divx, (int, float)) else list(divx))
+    DIVX[0] = dl[0] if dl else G.CONTENT[2]
+    PAGEB[0] = G.col_bounds(dl); PAGECOLS[n] = PAGEB[0]
+    s = rect(*bd['rect'], bd.get('bw', 4), track=False) if bd else ''
+    if divider and P.get('divider', True):
+        for x in dl: s += vline(x, top if divider_top is None else divider_top, bot, P.get('divider_bw', 3))
+    if cont:
+        c = P.get('cont', {})
+        s += rtext(c.get('x', G.CONTENT[2] - 32), cont_y or c.get('y', bot - 72), c.get('fmt', '[{t}]').format(t=cont), c.get('size', 34), c.get('cls', 'gb'), key=f"{n}:cont")
+    if footer:
+        for el in P.get('footer', []): s += _deco(el, n, total)
     return s
 
 def header(title, subj, date):
@@ -256,8 +328,10 @@ def parse(path):
         if not line.strip() or line.startswith("%"): continue
         if cur["opts"].get("sq"):
             cur["lines"].append(line.replace("'", "\ue000")); continue
-        out = []
+        out = []; inmath = False
         for ch in line:
+            if ch == '$' and not (out and out[-1] == '\\'): inmath = not inmath
+            if inmath or ch == '$': out.append(ch); continue
             if ch == '"':
                 out.append('\u201d' if QS[0] else '\u201c'); QS[0] = not QS[0]
             elif ch == "'":
@@ -412,6 +486,12 @@ def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, v
 
 CSS = open(KIT + "/engine/style.css").read() + (open(W + "/style.css").read() if os.path.exists(W + "/style.css") else "")
 FIT = """<script>document.fonts.ready.then(function(){var Z=%f;
+/* tall inline math enlarges the line box and pushes the text baseline down: measure each math
+   line's baseline against a plain-text probe of the same font/size and move the line back up */
+document.querySelectorAll('.ln').forEach(function(el){if(!el.querySelector('.mth'))return;
+ function bl(node){var p=document.createElement('span');p.style.cssText='display:inline-block;width:0;height:0;vertical-align:baseline';node.insertBefore(p,node.firstChild);var y=p.getBoundingClientRect().top-node.getBoundingClientRect().top;p.remove();return y;}
+ var ref=el.cloneNode(false);ref.textContent='가';ref.style.visibility='hidden';el.parentNode.appendChild(ref);
+ var d=(bl(el)-bl(ref))/Z;ref.remove();if(Math.abs(d)>0.5){el.style.top=(parseFloat(el.style.top)-d)+'px';}});
 if(location.hash=='#raw'){document.querySelectorAll('.ln').forEach(function(el){el.style.letterSpacing='0px';el.style.wordSpacing='0px';el.querySelectorAll('span').forEach(function(s){s.style.letterSpacing='0px';});});document.body.dataset.ready=1;return;}
 function fitw(el,w){var ls0=parseFloat(getComputedStyle(el).letterSpacing)||0;var ws0=parseFloat(el.style.wordSpacing)||0;el.style.wordSpacing='0px';var nat=el.getBoundingClientRect().width;
 var t=el.textContent;var s=(t.match(/[ \u00a0]/g)||[]).length;var n=t.length;var fs=parseFloat(el.style.fontSize);
@@ -435,9 +515,28 @@ var ov=right()-tr; if(ov>1){var w0=el.getBoundingClientRect().width/Z; el.style.
 });
 document.body.dataset.ready=1;});</script>"""
 
+# font aliases usable as block option font=<alias>, profile fonts.body, ek fontfit candidates
+FONTS = {
+    'batang':     ('"HANBatang"', ['hanb/index.css']),                                   # 함초롬바탕
+    'dotum':      ('"HCRDotum"', ['hdot/index.css']),                                     # 함초롬돋움
+    'myeongjo':   ('"Nanum Myeongjo"', ['fmj/400.css', 'fmj/700.css']),                   # ≈ 신명조/휴먼명조
+    'gothic':     ('"Nanum Gothic"', ['fgt/400.css', 'fgt/700.css', 'fgt/800.css']),      # 나눔고딕
+    'noto-serif': ('"Noto Serif KR"', ['fnserif/400.css', 'fnserif/700.css']),            # ≈ 바탕
+    'noto-sans':  ('"Noto Sans KR"', ['fnsans/400.css', 'fnsans/700.css']),               # ≈ 맑은 고딕
+    'times':      ('"Liberation Serif","Tinos","HANBatang"', ['ftinos/400.css', 'ftinos/700.css', 'ftinos/400-italic.css']),
+    'arial':      ('"Arimo","Liberation Sans","HCRDotum"', ['farimo/400.css', 'farimo/700.css']),
+}
+def font_family(name):
+    return FONTS[name][0] if name in FONTS else ('"%s"' % name if name and '"' not in name else name)
+
 def page_html(pages):
+    pcss = (f'@page{{size:{G.PAPER_MM[0]}mm {G.PAPER_MM[1]}mm;margin:0}}.page{{width:{G.CSS_W}px;height:{G.CSS_H}px}}'
+            f'.pg{{width:{PW}px;height:{G.PH if G.K == 1 else 2800}px;zoom:{G.ZOOM}}}'
+            + ''.join(f'.ft-{a}{{font-family:{f},serif}}' for a, (f, _) in FONTS.items() if a not in ('times', 'gothic'))
+            + (f'.pg{{font-family:{font_family(PROFILE["fonts"]["body"])},serif}}' if PROFILE.get('fonts', {}).get('body') else '')
+            + (f'.pg .ln:not(.g):not(.gb):not(.ttl2),.pg .ln:not(.g):not(.gb):not(.ttl2) :not(.katex):not(.katex *){{font-family:{font_family(os.environ["FONT_OVERRIDE"])},serif!important}}' if os.environ.get('FONT_OVERRIDE') else ''))
     head = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>{CFG.get("title", "exam")}</title>'
-            f'<link rel="stylesheet" href="file://{B}/hanb/index.css">'
-            f'<link rel="stylesheet" href="file://{B}/fgt/400.css"><link rel="stylesheet" href="file://{B}/fgt/700.css"><link rel="stylesheet" href="file://{B}/fgt/800.css">'
-            f'<style>{CSS}</style></head><body>')
-    return head + "".join(f'<section class="page"><div class="pg">{p}</div></section>' for p in pages) + (FIT % 0.490563) + '</body></html>'
+            + ''.join(f'<link rel="stylesheet" href="file://{B}/{c}">' for _, cs in FONTS.values() for c in cs if os.path.exists(f'{B}/{c}'))
+            + (f'<link rel="stylesheet" href="file://{B}/katex/dist/katex.min.css">' if os.path.exists(f'{B}/katex') else '') +
+            f'<style>{CSS}{pcss}</style></head><body>')
+    return head + "".join(f'<section class="page"><div class="pg">{p}</div></section>' for p in pages) + (FIT % G.ZOOM) + '</body></html>'

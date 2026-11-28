@@ -11,7 +11,7 @@ import json, os, re, glob, sys
 import numpy as np
 
 E = os.environ['EXAM']
-K = 1.115
+from geom import K, Y0, PW, PH, SH
 fails, warns = [], []
 F = lambda m: fails.append(m)
 Wn = lambda m: warns.append(m)
@@ -30,6 +30,10 @@ for f in cfiles:
     name = os.path.basename(f)
     if '«row' in body: F(f'{name}: 텍스트 미입력 자리(«row …») {body.count("«row")}개')
     if '[?점]' in body: F(f'{name}: 배점 미입력 [?점] {body.count("[?점]")}개')
+    if '«OCR' in body: F(f'{name}: OCR이 읽지 못한 줄 {body.count("«OCR")}개 — 직접 입력')
+    for ln in txt.split('\n'):
+        if ln.startswith('#') and re.search(r'(^|\s)ocr=1(\s|$)', ln):
+            F(f'{name}: 블록 {ln.split()[0]} 은 OCR 초안(ocr=1) — 원본과 대조 검수 후 ocr=1 삭제')
     dq = body.count('"') + body.count('“') + body.count('”')
     _A = lambda c: c.isascii() and c.isalpha()
     sq = sum(1 for i, c in enumerate(body) if c in "'‘’" and not (_A(body[i - 1] if i else ' ') or _A(body[i + 1] if i + 1 < len(body) else ' ')))
@@ -69,10 +73,12 @@ for k, v in lines.items():
 
 # ---------- [점] alignment and choice indent
 from collections import defaultdict
+import geom as _G
+_PB = _G.page_cols()
 pts = defaultdict(list)
 for k, v in lines.items():
     if k.endswith('p') and re.match(r'^\[\d점\]$', v['text'].strip()) and meta.get(k[:-1], {}).get('role') == 'stem':
-        pts[(v['page'], v['x1'] > 1000)].append((k, v['x1']))
+        pts[(v['page'], _G.col_of(v['x1'] - 30, _PB.get(v['page'], _G.col_bounds())))].append((k, v['x1']))
 for g, L in pts.items():
     med = np.median([x for _, x in L])
     for k, x in L:
@@ -80,7 +86,7 @@ for g, L in pts.items():
 ch = defaultdict(list)
 for k, v in lines.items():
     if re.match(r'^[①②③④⑤]', v['text']) and meta.get(k, {}).get('role') == 'choice' and not meta.get(k, {}).get('fx'):
-        ch[(v['page'], v['x0'] > 990)].append((k, v['x0']))
+        ch[(v['page'], _G.col_of(v['x0'] + 5, _PB.get(v['page'], _G.col_bounds())))].append((k, v['x0']))
 for g, L in ch.items():
     xs = np.array([x for _, x in L]); med = np.median(xs)
     for k, x in L:
@@ -135,8 +141,8 @@ try:
         n = mt['n']
         if n not in O:
             O[n] = __import__('rowdet').apply_masks((cv2.imread(E + f'/scan/w{n}.png', 0) < 115).astype(np.float32), n)
-            m = cv2.resize(cv2.imread(E + f'/m{n}.png', 0), (1980, 2805))
-            m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, 70 - 70 / K]]), (1980, 2800), borderValue=255)
+            m = cv2.resize(cv2.imread(E + f'/m{n}.png', 0), (PW, PH))
+            m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, Y0 - Y0 / K]]), (PW, SH), borderValue=255)
             M[n] = (m < 140).astype(np.float32)
         x0 = int(mt['l']) - 6; x1 = int(mt['r']) + 6; y = mt['y']
         a = np.convolve(O[n][int(y - 15):int(y + 15), x0:x1].sum(0), _g, 'same'); b = np.convolve(M[n][int(y - 15):int(y + 15), x0:x1].sum(0), _g, 'same')
@@ -151,8 +157,8 @@ try:
         for s, k in res[:16]:
             mt = meta[k]; n = mt['n']; y = mt['y']
             o = cv2.imread(E + f'/scan/wc{n}.png')[int(y - 20):int(y + 20), int(mt['x0']) - 10:int(mt['x1']) + 15]
-            if n not in Mc: Mc[n] = cv2.resize(cv2.imread(E + f'/m{n}.png'), (1980, 2805))
-            ys = 70 + (y - 70) * K
+            if n not in Mc: Mc[n] = cv2.resize(cv2.imread(E + f'/m{n}.png'), (PW, PH))
+            ys = Y0 + (y - Y0) * K
             mm = cv2.resize(Mc[n][int(ys - 22):int(ys + 22), int(mt['x0']) - 10:int(mt['x1']) + 15], (o.shape[1], o.shape[0]))
             lab = np.full((14, o.shape[1], 3), 255, np.uint8); cv2.putText(lab, f'{k} {s:.2f}', (2, 12), 0, .4, (0, 0, 255), 1)
             rows_ += [lab, mm, o]

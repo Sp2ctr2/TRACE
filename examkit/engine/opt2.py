@@ -2,7 +2,7 @@
 rendered glyph columns coincide with the original scan's glyph columns.
 Uses raw (ls=0, ws=0) render r*.png + chars.json. Writes place.json."""
 import cv2, numpy as np, json, os, sys
-K = 1.115
+from geom import K, Y0, PW, PH, SH
 R = os.environ['EXAM'] + '/scan/'
 W = os.environ['EXAM']
 meta = json.load(open(W + '/meta.json')); chars = json.load(open(W + '/chars.json'))
@@ -19,7 +19,7 @@ def orig(n):
     return O[n]
 def raw(n):
     if n not in RW:
-        m = cv2.resize(cv2.imread(W + f'/r{n}.png', 0), (1980, 2805)); b = (m < 140).astype(np.uint8)
+        m = cv2.resize(cv2.imread(W + f'/r{n}.png', 0), (PW, PH)); b = (m < 140).astype(np.uint8)
         h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (120, 1)))
         RW[n] = (b & (1 - cv2.dilate(h, np.ones((5, 5), np.uint8)))).astype(np.float32)
     return RW[n]
@@ -65,12 +65,12 @@ for key in keys:
     # original window: the whole row extent inside the column (+margin)
     y = mt['y']; wl = int(mt['x0']) - 30; wr = int(mt['x1']) + 30
     if mt['kind'] == 'L': wr = int(TGT_.get(key + 'p', {}).get('pr', mt['r'] + 60) - 84)
-    ob = blur(orig(n)[int(y - 15):int(y + 15), max(0, wl):min(1980, wr)].sum(0))
+    ob = blur(orig(n)[int(y - 15):int(y + 15), max(0, wl):min(PW, wr)].sum(0))
     exp = int(mt['l']) - max(0, wl)
     lo, hi = exp - 40, exp + 40
     nsp = int(isp.sum())
     best = (-9, 0, 0, 0)
-    ls_c = np.arange(-0.5, 8.01, 0.5); ws_c = np.arange(-2, 40.1, 2.0) if nsp else np.array([0.0])
+    ls_c = np.arange(float(os.environ.get('OPT2_LSMIN', -0.5)), 8.01, 0.5); ws_c = np.arange(-2, 40.1, 2.0) if nsp else np.array([0.0])
     for ls in ls_c:
         for ws in ws_c:
             sc, s = evaluate(slices, base, idx, spb, ls, ws, ob, lo, hi)

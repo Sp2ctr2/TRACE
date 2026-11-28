@@ -1,22 +1,22 @@
 import cv2, numpy as np, sys
-K = 1.115
+from geom import K, Y0, PW, PH, SH
 import os
 R = os.environ['EXAM'] + '/scan/'
 
 def orig(n, col=False):
     o = cv2.imread(R + f"{'wc' if col else 'w'}{n}.png", 1 if col else 0)
-    return cv2.warpAffine(o, np.float32([[1, 0, 0], [0, K, 70 - 70 * K]]), (1980, 2805),
+    return cv2.warpAffine(o, np.float32([[1, 0, 0], [0, K, Y0 - Y0 * K]]), (PW, PH),
                           borderValue=(255, 255, 255) if col else 255)
 
-def overlay(n, x0=0, y0=0, x1=1980, y1=2805, scale=0.5, out=None):
-    o = orig(n); m = cv2.resize(cv2.imread(os.environ["EXAM"] + f"/m{n}.png", 0), (1980, 2805))
+def overlay(n, x0=0, y0=0, x1=PW, y1=PH, scale=0.5, out=None):
+    o = orig(n); m = cv2.resize(cv2.imread(os.environ["EXAM"] + f"/m{n}.png", 0), (PW, PH))
     od = o < 130; md = m < 140
-    img = np.full((2805, 1980, 3), 255, np.uint8)
+    img = np.full((PH, PW, 3), 255, np.uint8)
     img[od] = (60, 60, 255); img[md] = (255, 90, 0); img[od & md] = (0, 0, 0)
     cv2.imwrite(out or f"ov{n}.png", cv2.resize(img[y0:y1, x0:x1], None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA))
 
 def side(n, x0, y0, x1, y1, scale, out):
-    o = orig(n, True)[y0:y1, x0:x1]; m = cv2.resize(cv2.imread(os.environ["EXAM"] + f"/m{n}.png"), (1980, 2805))[y0:y1, x0:x1]
+    o = orig(n, True)[y0:y1, x0:x1]; m = cv2.resize(cv2.imread(os.environ["EXAM"] + f"/m{n}.png"), (PW, PH))[y0:y1, x0:x1]
     cv2.imwrite(out, cv2.resize(np.vstack([m, np.zeros((6, x1 - x0, 3), np.uint8), o]), None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA))
 
 if __name__ == "__main__":

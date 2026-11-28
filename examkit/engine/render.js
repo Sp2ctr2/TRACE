@@ -1,8 +1,9 @@
 const { chromium } = require(process.env.PW || '/opt/node22/lib/node_modules/playwright');
+const GEO = JSON.parse(require('fs').readFileSync(process.env.EXAM + '/geom.json'));
 const exe = require('./chrome.js');
 (async () => {
   const b = await chromium.launch({ executablePath: exe });
-  const p = await b.newPage({ viewport: { width: 972, height: 1376 }, deviceScaleFactor: 1980 / 971.34 });
+  const p = await b.newPage({ viewport: { width: Math.ceil(GEO.css[0]), height: Math.ceil(GEO.css[1]) }, deviceScaleFactor: GEO.dsf });
   await p.goto('file://' + process.env.EXAM + '/exam.html');
   await p.waitForSelector('body[data-ready]');
   await p.waitForTimeout(300);
@@ -12,8 +13,8 @@ const exe = require('./chrome.js');
     const n = nums[i] || String(i + 1);
     await secs[i].screenshot({ path: process.env.EXAM + `/m${n}.png` });
   }
-  const boxes = await p.evaluate(() => {
-    const S = 1980 / 971.34; const out = {};
+  const boxes = await p.evaluate((DSF) => {
+    const S = DSF; const out = {};
     document.querySelectorAll('section.page').forEach((sec) => {
       const r0 = sec.getBoundingClientRect();
       sec.querySelectorAll('.ln[data-id]').forEach(el => {
@@ -30,7 +31,7 @@ const exe = require('./chrome.js');
       out['__rules' + ([...document.querySelectorAll('section.page')].indexOf(sec) + 1)] = rules;
     });
     return out;
-  });
+  }, GEO.dsf);
   require('fs').writeFileSync(process.env.EXAM + '/boxes.json', JSON.stringify(boxes));
   if (process.argv[3]) await p.pdf({ path: process.argv[3], printBackground: true, preferCSSPageSize: true });
   await b.close();

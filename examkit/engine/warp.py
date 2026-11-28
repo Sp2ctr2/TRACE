@@ -20,7 +20,6 @@ ANCHOR = G.CFG.get('anchor', G.ANCHOR)
 PW, PH = G.PW, G.SH
 manual = json.load(open(E + '/corners.json')) if os.path.exists(E + '/corners.json') else {}
 os.makedirs(E + '/scan', exist_ok=True)
-only = [int(a) for a in sys.argv[1:]]
 
 
 def sources():
@@ -403,6 +402,7 @@ def page(n, path):
 
 if __name__ == '__main__':
     import par
+    only = [int(a) for a in sys.argv[1:]]
     jobs = [(n, path) for n, path in enumerate(sources(), 1) if not only or n in only]
     FAILED = []
     # pages in parallel processes (a photo page needs ~1.2 GB while it is straightened: at most 3 at once)

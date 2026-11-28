@@ -27,6 +27,13 @@ fetch @fontsource/noto-sans-kr fnsans   # Noto Sans KR  (≈ 맑은 고딕/윤�
 fetch @fontsource/tinos ftinos          # Tinos  (= Times New Roman 메트릭)
 fetch @fontsource/arimo farimo          # Arimo  (= Arial 메트릭)
 fetch katex katex                       # 수식 ($...$)
+# OCR engine: PaddleOCR PP-OCRv5 Korean recognition model (ONNX, Apache-2.0, ~13 MB) + onnxruntime
+$PY -c "import onnxruntime, yaml" 2>/dev/null || $PY -m pip install -q onnxruntime pyyaml || echo "WARN: onnxruntime 설치 실패 — OCR은 tesseract로"
+if [ ! -f "$KIT/vendor/ppocr/inference.onnx" ]; then
+  mkdir -p "$KIT/vendor/ppocr"; HF=https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/main
+  (curl -fsSL -o "$KIT/vendor/ppocr/inference.onnx" "$HF/inference.onnx" && curl -fsSL -o "$KIT/vendor/ppocr/inference.yml" "$HF/inference.yml") \
+    || { rm -f "$KIT/vendor/ppocr/inference.onnx"; echo "WARN: PP-OCR 모델을 받지 못함 — OCR은 tesseract로"; }
+fi
 if ! command -v tesseract >/dev/null; then
   case "$(uname -s)" in
     Linux)  (apt-get install -y -qq tesseract-ocr tesseract-ocr-kor >/dev/null 2>&1 || sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor >/dev/null 2>&1) || true ;;

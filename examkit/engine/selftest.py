@@ -10,7 +10,7 @@ For each case:
      masking the pencil marks as a person would
   4. compare the rebuilt page with the original: local position error and ink overlap
 PASS needs QA PASS; straightening median <= 2.5 px + 0.8*curl; typesetting vs scan median <= 3.5 px,
-p95 <= 20 px (text only); ink F1 >= 0.75; OCR draft character error rate <= 12 % (math lines excluded).  The accepted real English exam measures 4.7 / 24 px and F1 0.75.
+p95 <= 20 px (text only); ink F1 >= 0.75; OCR draft character error rate <= 6 % (math lines excluded).  The accepted real English exam measures 4.7 / 24 px and F1 0.75.
 """
 import os, sys, json, shutil, subprocess, tempfile
 import numpy as np, cv2
@@ -212,7 +212,7 @@ def run_case(name, case, root, keep):
     except Exception: ocr = {'all': 9}
     curl = case.get('curl', 0)
     ok = bool(qa.startswith('QA PASS') and aw is not None and af is not None and aw[0] <= 2.5 + 0.8 * curl
-          and af[0] <= 3.5 and af[1] <= 20 and f1 >= 0.75 and ocr['all'] <= 0.12)
+          and af[0] <= 3.5 and af[1] <= 20 and f1 >= 0.75 and ocr['all'] <= 0.06)
     rd = lambda v: None if v is None else (round(v[0], 2), round(v[1], 2))
     return dict(ok=ok, qa=qa, warp_med_p95=rd(aw), fit_med_p95=rd(af), ink_f1=round(float(f1), 3),
                 ocr_cer=ocr.get('all'), ocr_exact=ocr.get('exact_lines'), dir=d)

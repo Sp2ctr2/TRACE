@@ -86,6 +86,8 @@ def ocr_strips(n, reqs, psm='6', scale=None):
         top, bot = max(0, top), min(g.shape[0], max(bot, top + 20))
         b = g[top:bot, max(0, x0 - 6):x1 + 6]
         bands.append(b); W = max(W, b.shape[1])
+    if ENGINE == 'ppocr' or (ENGINE == 'auto' and __import__('ppocr').available()):
+        return pp_lines(bands)
     canvas, offs, y = [], [], 20
     for b in bands:
         pad = np.full((b.shape[0], W - b.shape[1]), 255, np.uint8)
@@ -187,6 +189,86 @@ def respace(ws, band):
     out = ch[0][2]
     for (a, b), bl in zip(zip(ch, ch[1:]), blanks):
         out += (' ' if bl >= thr else '') + b[2]
+    return out
+
+
+ENGINE = os.environ.get('OCR_ENGINE', 'auto')        # auto: PP-OCR when installed, else Tesseract
+JUNK = set('×xXoO0/\\|>~^`_=+*ㅣㅇ')                 # pencil marks (not punctuation)
+
+
+def pp_lines(bands):
+    """PP-OCRv5 per band: text + per-character x/confidence; isolated stray marks at the line ends
+    (pencil ticks, X, O, slashes) are cut off where a gap is much wider than the line's normal gaps"""
+    import ppocr
+    res = []
+    for b in bands:
+        cols = np.where((b < 140).sum(0) > 0)[0]
+        if len(cols):                                   # recognise only the inked extent (wide blanks confuse CTC)
+            b = b[:, max(0, cols[0] - 12):cols[-1] + 13]
+        pad = cv2.copyMakeBorder(b, 6, 6, 10, 10, cv2.BORDER_CONSTANT, value=255)
+        text, conf, ch = ppocr.recognise(pad)
+        ch = [(x - 10, c, p) for x, c, p in ch]
+        vis = [q for q in ch if q[1].strip()]
+        if len(vis) >= 4:
+            xs = [q[0] for q in vis]; gaps = np.diff(xs); mg = float(np.median(gaps)) if len(gaps) else 0
+            def stray(i, nb):        # char i is a lone mark separated from its neighbour nb by a wide gap
+                return vis[i][1] in JUNK and abs(vis[i][0] - vis[nb][0]) > 2.2 * mg
+            while len(vis) > 3 and stray(-1, -2): vis.pop()
+            while len(vis) > 3 and stray(0, 1) and not re.match(r'[\d(\[]', vis[0][1]): vis.pop(0)
+            lo, hi = vis[0][0], vis[-1][0]
+            text = ''.join(c for x, c, p in ch if lo <= x <= hi)
+            conf = float(np.mean([p for *_, p in vis]))
+        text = re.sub(r'\s+', ' ', text).strip()
+        text = strip_tails(text)
+        if RESPACE and len(vis) >= 4 and sum('가' <= c <= '힣' for c in text) > 0.5 * len(text.replace(' ', '')):
+            text = pp_respace([q for q in ch if q[1].strip() and vis[0][0] <= q[0] <= vis[-1][0]], b) or text
+        text = strip_tails(text)
+        if circled_at_start(b) and not re.match(r'^([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
+            text = '\u2460 ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
+        res.append(text); CONF.append(conf * 100)
+    return res
+
+
+DECOR = re.compile(r'\s*[\[(]?\s*(뒷\s*면|다음\s*장|다음\s*쪽|뒤\s*쪽|앞\s*면)\s*(에\s*)?계속\s*[\])]?\s*$')
+
+
+def strip_tails(t):
+    """page decorations ([뒷면 계속] …) and pencil junk after the end of a sentence, junk before the text"""
+    t = DECOR.sub('', t)
+    # after sentence-final punctuation: a short tail without real words is a mark ("/ k", "N", "X()", "0 / 1")
+    m = re.match(r'^(.*[.?!"”’」』\])])(\s+\S.{0,5})$', t)
+    if m and not re.search(r'[가-힣]{2}|[A-Za-z]{3}', m.group(2)): t = m.group(1)
+    # leading 1-2 char Latin/digit junk glued in front of Korean text ("D 있다", "AD D<제1수>")
+    m = re.match(r'^((?:[A-Za-z0-9]{1,2}\s+){1,2})([가-힣<「『(\[])', t)
+    if m and not re.match(r'^\d+\s*\.', t): t = t[len(m.group(1)):]
+    return t.strip()
+
+
+def pp_respace(chars, band):
+    """word spacing from the print: blank-column run between neighbouring character centres
+    (CTC positions) compared with the line's normal letter gap"""
+    ink = (band < 140).any(0)
+    blanks = []
+    for a, b in zip(chars, chars[1:]):
+        lo, hi = int(round(a[0])), int(round(b[0]))
+        run = mx = 0
+        for v in ink[max(0, lo):max(0, hi)]:
+            run = 0 if v else run + 1; mx = max(mx, run)
+        blanks.append(mx)
+    if not blanks: return None
+    h = band.shape[0]
+    v = np.array(sorted(blanks), float); best = None
+    for i in range(1, len(v)):                         # Otsu split of the blank widths: letter gaps | word gaps
+        lo, hi = v[:i], v[i:]
+        sep = len(lo) * len(hi) * (hi.mean() - lo.mean()) ** 2
+        if best is None or sep > best[0]: best = (sep, (v[i - 1] + v[i]) / 2, lo.mean(), hi.mean(), len(hi) / len(v))
+    fixed = max(0.22 * h, 2.2 * float(np.median(v)) + 2)
+    if best and best[3] - best[2] >= 3 and best[3] >= 2 * best[2] + 2 and best[4] <= 0.55 and best[3] >= 0.1 * h:
+        thr = min(fixed, max(best[1], 0.08 * h))
+    else: thr = fixed                                    # no clear two-cluster split: only clearly wide blanks
+    out = chars[0][1]
+    for (a, b), bl in zip(zip(chars, chars[1:]), blanks):
+        out += (' ' if bl >= thr else '') + b[1]
     return out
 
 

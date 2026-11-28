@@ -40,8 +40,10 @@ def run(pages):
         keys.sort(key=lambda k: (meta[k]['x0'] > 1000, meta[k]['y']))
         reqs = [(int(meta[k]['x0']), int(meta[k]['x1']), int(meta[k]['y'])) for k in keys]
         texts = ocr.ocr_strips(n, reqs)
-        state = {'c': 0}
+        state = {'c': 0}; prev_blk = None
         for k, t in zip(keys, texts):
+            blk = k.rsplit('.', 1)[0]
+            if blk != prev_blk: state = {'c': 0}; prev_blk = blk
             truth = norm(bx[k]['text'])
             if not truth: continue
             got = norm(ocr.fix_line(ocr.POINTS_TAIL.sub('', t) if meta[k]['kind'] == 'L' else t, state))

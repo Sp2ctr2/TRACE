@@ -461,10 +461,6 @@ def page_layout(P, H):
     P.border = None
     for bx in find_boxes([g for g in segs if g.len > 0.5 * min(W, H)], minw=0.6 * W, minh=0.5 * H):
         P.border = bx; break
-    if P.border:
-        b = P.border
-        for g in segs:
-            if g.used: continue
     # column dividers: long vertical rules in the middle part of the page
     P.divs = []
     for g in sorted(vs, key=lambda g: -g.len):
@@ -557,7 +553,7 @@ def frag_text(fr, markup=True):
             e = max(prev.size, c.size); gap = c.x0 - prev.x1
             edge = bool(prev.bx) != bool(c.bx)
             if c.sp or gap > (0.75 if edge else 0.3) * e:
-                k = 1 if gap < 1.5 * e or not (prev.c in '(（[〔' and c.c in ')）]〕') else max(2, int(round(gap / (0.5 * e))))
+                k = 1 if gap < 1.0 * e else max(2, int(round(gap / (0.45 * e))))      # wide gaps: as wide
                 sp = ' ' * k
         pieces.append((sp, c)); prev = c
     if not markup: return ''.join(sp + c.c for sp, c in pieces)
@@ -699,7 +695,6 @@ def find_figures(P):
         for sh in P.shapes:
             x0, y0, x1, y1 = sh['bbox']
             if f[0] - 3 <= x0 and x1 <= f[2] + 3 and f[1] - 3 <= y0 and y1 <= f[3] + 3: sh['fig'] = True
-    for bx in P.inline_boxes: pass
     P.figs = [[int(math.floor(f[0])) - 2, int(math.floor(f[1])) - 2, int(math.ceil(f[2])) + 2, int(math.ceil(f[3])) + 2] for f in figs]
 
 
@@ -1336,6 +1331,10 @@ def run(d, pdfs, only=(), auto=False, scan_only=False):
     try:
         md = docs[0].metadata or {}
     except Exception: md = {}
+    if not meta.get('exam_title') and Ps and Ps[0].chars:   # no header: the first page's largest line near the top
+        P0 = Ps[0]; med = em(P0.chars)
+        top = [r for r in group_rows(P0.chars) if r[0].oy < 0.25 * PH and em(r) > 1.25 * med]
+        if top: meta['exam_title'] = frag_text(max(top, key=em), False).strip()
     title = ' '.join(v for v in (meta.get('exam_title'), meta.get('subject')) if v) or (md.get('title') or '').strip() \
         or os.path.splitext(os.path.basename(pdfs[0]))[0]
     if md.get('title') and len(md['title'].strip()) > len(title) and not meta.get('subject'): title = md['title'].strip()

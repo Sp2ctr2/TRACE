@@ -140,14 +140,21 @@ try:
         if mt.get('kind') not in ('j', 'n', 'L') or k not in lines: continue
         n = mt['n']
         if n not in O:
-            O[n] = __import__('rowdet').apply_masks((cv2.imread(E + f'/scan/w{n}.png', 0) < 115).astype(np.float32), n)
+            def _norules(b):                                   # box borders / dividers are not text
+                b = b.astype(np.uint8)
+                v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 45)))
+                h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
+                return (b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))).astype(np.float32)
+            O[n] = __import__('rowdet').apply_masks(_norules(cv2.imread(E + f'/scan/w{n}.png', 0) < 115), n)
             m = cv2.resize(cv2.imread(E + f'/m{n}.png', 0), (PW, PH))
             m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, Y0 - Y0 / K]]), (PW, SH), borderValue=255)
-            M[n] = (m < 140).astype(np.float32)
+            M[n] = _norules(m < 140)
+            for (a_, b_, c_, d_) in __import__('rowdet').MASKS.get(n, []): M[n][int(b_):int(d_), int(a_):int(c_)] = 0
         x0 = int(mt['l']) - 6; x1 = int(mt['r']) + 6; y = mt['y']
         a = np.convolve(O[n][int(y - 15):int(y + 15), x0:x1].sum(0), _g, 'same'); b = np.convolve(M[n][int(y - 15):int(y + 15), x0:x1].sum(0), _g, 'same')
-        a -= a.mean(); b -= b.mean()
-        res.append((float((a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-9)), k))
+        a -= a.mean(); b -= b.mean(); na = np.sqrt((a * a).sum()) + 1e-9; nb = np.sqrt((b * b).sum()) + 1e-9
+        best = max(float((a[max(0, s):len(a) + min(0, s)] * b[max(0, -s):len(b) - max(0, s)]).sum()) for s in range(-8, 9))
+        res.append((best / (na * nb), k))
     res.sort()
     low = [(s, k) for s, k in res if s < 0.0]
     if low: Wn(f'원본과 배치가 크게 다른 줄 {len(low)}개 (연필 자국 때문일 수 있음): ' + ', '.join(k for _, k in low[:20]))

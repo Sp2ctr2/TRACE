@@ -643,7 +643,7 @@ class Reader:
         tl = [l for l in lines if not l.get('label')]
         same_y = sum(1 for a, b in zip(tl, tl[1:]) if abs(a['y'] - b['y']) < 10 and ' ¦ ' not in a['text'])
         tiny = sum(1 for l in tl if l['fx'] and len(_plain(l['text']).strip()) <= 2)
-        if same_y >= 1 or tiny >= 1: return 'fixed'
+        if box and len(tl) <= 16 and (same_y >= 1 or tiny >= 1): return 'fixed'     # a small diagram in a box
         spk = sum(1 for l in lines if _SPK.match(_lead(l['text'])))
         if spk >= 2 and spk >= 0.25 * len(lines): return 'speaker'
         nn = sum(1 for l in lines if l['kind'] == 'n')

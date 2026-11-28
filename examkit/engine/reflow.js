@@ -63,17 +63,19 @@
     }
   }
 
+  // a diagram of positioned lines: as tall as its lines reach, narrowed to the column when wider
   function fitFixed(el) {
-    const W = el.getBoundingClientRect().width, avail = el.parentElement.getBoundingClientRect().width;
-    if (!(W > avail + 0.5)) return;
-    const s = avail / W;
+    const r0 = el.getBoundingClientRect(), avail = el.parentElement.getBoundingClientRect().width;
+    let right = r0.width, bottom = r0.height;
+    el.querySelectorAll('.rf-fx').forEach((x) => { const q = x.getBoundingClientRect(); right = Math.max(right, q.right - r0.left); bottom = Math.max(bottom, q.bottom - r0.top); });
+    const s = right > avail + 0.5 ? avail / right : 1;
     const sc = (v) => (px(v) * s) + 'px';
-    const cs = getComputedStyle(el);
-    el.style.width = sc(cs.width); el.style.height = sc(cs.height);
-    el.querySelectorAll('.rf-fx').forEach((x) => {
+    if (s !== 1) el.querySelectorAll('.rf-fx').forEach((x) => {
       const c = getComputedStyle(x);
       x.style.left = sc(c.left); x.style.top = sc(c.top); x.style.fontSize = sc(c.fontSize);
     });
+    el.style.width = (Math.min(right, avail / s) * s) + 'px';
+    el.style.height = ((bottom + 4) * s) + 'px';
   }
 
   /* 2. measuring -------------------------------------------------------------------------------- */
@@ -248,7 +250,10 @@
         if (rem <= space + 0.5) { P.place(it, off, it.h, P.y + g); P.y += g + rem; break; }
         const tall = it.h - off > restH * 0.98;
         let cut = null;
-        if (it.k === 'q' && tall && it.parts) cut = cutAt(it, off, off + space, P.y > 0 ? 3 : 2, 2, it.qa, it.qb);
+        if (it.k === 'q' && tall && it.parts) {
+          cut = cutAt(it, off, off + space, P.y > 0 ? 3 : 2, 2, it.qa, it.qb);
+          if (cut === null && P.y > 0 && off === 0) { P.next(); continue; }   // the stem stays with its parts
+        }
         if (cut === null && (free[it.k] || tall)) cut = cutAt(it, off, off + space, P.y > 0 ? 3 : 2, 2);
         else if (it.k === 'q' && it.parts > 0.22 * restH && space > 0.3 * restH) cut = cutAt(it, off, off + space, 3, 2, it.qa, it.qb);
         if (cut === null && P.y > 0) { P.next(); continue; }

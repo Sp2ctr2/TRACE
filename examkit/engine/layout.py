@@ -40,13 +40,20 @@ def load(n):
 
 
 # ------------------------------------------------------------------ ruled lines
-def hsegs(h, x0=0, x1=None, maxgap=380):
+def hsegs(h, x0=0, x1=None, maxgap=380, strict=False):
     """horizontal rules (clipped to x0..x1), collinear pieces joined across gaps < maxgap -> [dict(y, x0, x1, gaps)]"""
     x1 = h.shape[1] if x1 is None else x1
     hh = np.zeros_like(h); hh[:, max(0, x0):x1] = h[:, max(0, x0):x1]
     nc, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(hh, np.ones((3, 9), np.uint8)))
     segs = sorted((int(st[i][1] + st[i][3] // 2), int(st[i][0]), int(st[i][0] + st[i][2]), int(st[i][3])) for i in range(1, nc) if st[i][2] > 90)
     lines = []
+
+    def doubled(L, right):
+        """another rule runs alongside L's end, 6..20 px above or below (a blank over a curled box rule)"""
+        ye, xe = (L['yr'], L['x1']) if right else (L['yl'], L['x0'])
+        for y2, a2, c2, _ in segs:
+            if 6 <= abs(y2 - ye) <= 20 and min(c2, xe + (0 if right else 150)) - max(a2, xe - (150 if right else 0)) >= 60: return True
+        return False
     for y, a, c, th in sorted(segs, key=lambda q: q[1]):            # left to right: a piece continues a line
         best = None                                                 # whose near end is at its height
         for L in lines:
@@ -59,6 +66,7 @@ def hsegs(h, x0=0, x1=None, maxgap=380):
                 if dy > 6: continue
             long_ = c - a >= 150 and L['x1'] - L['x0'] >= 150           # two long halves of one rule (a title gap between)
             if g >= maxgap or dy > (9 if g < 60 else 10 if long_ else 6): continue
+            if strict and g >= 60 and doubled(L, a > L['x1']): continue           # two rules side by side there: which goes on is unclear
             if best is None or (dy, g) < best[0]: best = ((dy, g), L)
         if best is None:
             lines.append(dict(y=y, x0=a, x1=c, gaps=[], th=th, yl=y, yr=y, n=c - a)); continue
@@ -131,12 +139,17 @@ def col_rects(H, V, x0, x1, ytop, ybot, o=None):
     H = [T for T in H if FRAME[1] - 5 <= T['y'] <= FRAME[3] + 5]
     # a side joined across a small break may run on into the next box: cut it at box corners (a wide rule
     # ending at the side)
+    def underlined(T):
+        """text sits right on the rule (an underline under a line of text, not a box's corner rule)"""
+        if o is None: return False
+        return (o[int(T['y']) - 8:int(T['y']) - 2, int(T['x0']) + 20:int(T['x1']) - 20] < 130).any(0).mean() > 0.3
     cut = []
     for S in Vc:
         xs = [S2['x'] for S2 in Vc]
         ys = sorted(T['y'] for T in H if T['x1'] - T['x0'] >= 0.45 * W and S['y0'] + 30 < T['y'] < S['y1'] - 30
                     and (abs(T['x0'] - S['x']) < 22 or abs(T['x1'] - S['x']) < 22)
-                    and any(abs(T['x0'] - x) < 22 for x in xs) and any(abs(T['x1'] - x) < 22 for x in xs))
+                    and any(abs(T['x0'] - x) < 22 for x in xs) and any(abs(T['x1'] - x) < 22 for x in xs)
+                    and not underlined(T))
         a_ = S['y0']
         for y in ys + [S['y1']]:
             if y - a_ >= 60: cut.append(dict(x=S['x'], y0=a_, y1=y))
@@ -410,7 +423,9 @@ def find_blanks(o, H, cols, boxes, ytop, exclude, V=()):
     for L in H:
         if L['y'] < ytop or L['y'] > FRAME[3] - 10: continue
         if any(abs(L['y'] - b['y0']) < 12 or abs(L['y'] - b['y1']) < 12 for b in boxes
-               if min(L['x1'], b['x1']) - max(L['x0'], b['x0']) > 0.6 * (L['x1'] - L['x0'])): continue      # a box edge
+               if min(L['x1'], b['x1']) - max(L['x0'], b['x0']) > 0.6 * (L['x1'] - L['x0'])
+               and (L['x1'] - L['x0'] > 0.6 * (b['x1'] - b['x0']) or abs(L['y'] - (b['y0'] if abs(L['y'] - b['y0']) < 12 else b['y1'])) < 5)):
+            continue                                                    # a box edge (not a shorter blank just inside it)
         if any(min(L['x1'], e[2]) - max(L['x0'], e[0]) > 0 and e[1] - 10 <= L['y'] <= e[3] + 10 for e in exclude): continue   # in a picture / table
         for (a, c) in cols:
             if L['x0'] >= a - 20 and L['x1'] <= c + 20: break
@@ -580,7 +595,7 @@ def analyse(n):
     ytop = (hdr[1] + 8) if hdr else FRAME[1] + 10
     page = dict(n=n, divx=divx, divider_top=int(dtop), cols=[], header=hdr, figs=[], blanks=[], tables=[], masks=[], labels=[])
     V = vsegs(v, excl=(FRAME[0], FRAME[2], *divx))
-    colH = [hsegs(h, a - 15, c + 15) for a, c in cols]
+    colH = [hsegs(h, a - 15, c + 15, strict=True) for a, c in cols]
     allrects = [col_rects(Hc, V, a, c, ytop, FRAME[3], o) for Hc, (a, c) in zip(colH, cols)]
     # pictures
     import figures

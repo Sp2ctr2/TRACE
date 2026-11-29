@@ -482,7 +482,7 @@ async function poll(id, since) {
   }
   else if (j.code === 2) toast(fix ? '확인 필요' : '검수 필요', fix ? { action: { label: '원본', fn: () => goTab('src') } } : { action: { label: '검수', fn: () => goTab('qa') } });
   else if (j.code === 3) toast('펴기 실패 쪽 있음', { bad: true, action: { label: '원본', fn: () => goTab('src') } });
-  else if (j.code !== null) toast(`${t} 실패`, { bad: true, action: { label: '기록', fn: () => setLog(true) } });
+  else if (j.code !== null) toast(`${t} 실패`, { bad: true, action: j.step === 'auto' || j.step === 'build' ? { label: '이어서', fn: () => runStep('auto') } : { label: '기록', fn: () => setLog(true) } });
   S.bust = Date.now();
   await loadExams(S.cur);
   if (wait) wait(j.code);

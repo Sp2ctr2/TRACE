@@ -333,18 +333,21 @@
   }
 
   /* ------------------------------------------------------------ photos */
+  // longest side kept of an uploaded photo: phones 3000 px (a 12 MP iPhone photo straightened at full size
+  // needs more memory than Safari gives a page; 3000 px still gives the page at the scan's resolution)
+  const CAP = mobile ? 3000 : 4000;
   async function prepareFile(f) {
     const heic = /\.(heic|heif)$/i.test(f.name) || /heic|heif/i.test(f.type);
     if (!heic && !/^image\/(jpeg|png|webp)$/i.test(f.type)) return f;
     if (!heic && f.size < 6e6) {
       // ordinary photos are kept as they are unless they are very large (memory in the browser engine)
-      try { const b = await createImageBitmap(f); const big = Math.max(b.width, b.height) > 4200; b.close && b.close(); if (!big) return f; }
+      try { const b = await createImageBitmap(f); const big = Math.max(b.width, b.height) > CAP + 200; b.close && b.close(); if (!big) return f; }
       catch (e) { return f; }
     }
     let bmp;
     try { bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }); }
     catch (e) { if (heic) throw new Error('HEIC 사진을 열 수 없습니다 — 사진 앱에서 JPG로 보내 주세요'); return f; }
-    const s = Math.min(1, 4000 / Math.max(bmp.width, bmp.height));
+    const s = Math.min(1, CAP / Math.max(bmp.width, bmp.height));
     const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * s); cv.height = Math.round(bmp.height * s);
     cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height); bmp.close && bmp.close();
     const b = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.92));

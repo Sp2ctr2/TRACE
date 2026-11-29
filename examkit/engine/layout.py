@@ -822,9 +822,10 @@ def emit(page, o, force=False):
                 if kind == 'jr': fl.append(f'r={Rfig}')
                 istab = not btabs[i]
                 tabs = btabs[i] or [int(x) + 10 for tb_ in page['tables'] if tb_['ys'][0] <= r['y'] <= tb_['ys'][-1]
+                                    and tb_['x0'] - 15 <= r['l'] and B['x0'] < tb_['x1'] - 20 and tb_['x0'] < B['x1'] - 20
                                     for x in tb_.get('xs', []) if r['l'] + 20 < x
                                     and (o[int(r['top']) + 2:int(r['bot']) - 1, x + 8:tb_['x1'] - 8] < 130).sum() > 15]   # a ruled table: one cell per column
-                cell = [int(x) - 10 for tb_ in page['tables'] if tb_['ys'][0] <= r['y'] <= tb_['ys'][-1]
+                cell = [int(x) - 10 for tb_ in page['tables'] if tb_['ys'][0] <= r['y'] <= tb_['ys'][-1] and tb_['x0'] - 15 <= r['l']
                         for x in tb_.get('xs', []) if r['r'] < x < r['r'] + 60 and r['r'] > x - 45]
                 if cell and not tabs and kind != 'pt':          # a line of a table cell ending at the column rule: justified to it
                     fl = [f'r={cell[0]}']; kind = 'jr'

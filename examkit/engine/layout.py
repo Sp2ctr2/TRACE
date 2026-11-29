@@ -413,6 +413,16 @@ def row_dark(o, I, r):
 
 
 # ------------------------------------------------------------------ answer blanks
+def isolated_dot(o, x, y):
+    """the ink at (x, y) is a full stop: a compact blob with clear paper around it (not a piece of a stroke)"""
+    m = (o[y - 9:y + 9, x - 6:x + 14] < 150).astype(np.uint8)
+    if not m.any(): return False
+    nc, lab, st, cen = cv2.connectedComponentsWithStats(m)
+    i = 1 + int(np.argmin([(cx - 6 - 3) ** 2 + (cy - 9) ** 2 for cx, cy in cen[1:]]))    # the blob found at (x, y)
+    bx, by, bw, bh, a = st[i]
+    return bw <= 10 and bh <= 10 and bx > 0 and by > 0 and bx + bw < m.shape[1] and by + bh < m.shape[0]
+
+
 LABEL_OK = re.compile(r'[.,?!:;]|\(?[A-Ea-e가-하ㄱ-ㅎ①-⑩㉠-㉭ⓐ-ⓩ]\)\.?|\(?[A-E]\)|[\[(]\d{1,2}점[\])]\.?')   # punctuation, (A), (2점)
 
 
@@ -462,7 +472,7 @@ def find_blanks(o, H, cols, boxes, ytop, exclude, V=()):
                 s0, s1 = sg[0]
                 ys = np.where(band[:, s0:s1 + 1].any(1))[0]
                 if s1 - s0 < 10 and ys[0] >= 14:
-                    dot = (x1 - 6 + int(s0), y - 30 + int(ys.mean()))
+                    if isolated_dot(o, x1 - 6 + int(s0), y - 30 + int(ys.mean())): dot = (x1 - 6 + int(s0), y - 30 + int(ys.mean()))
                 elif s1 - s0 < 170 and (len(sg) == 1 or sg[1][0] - s1 > 40) and x1 - 6 + s1 > xe - 300:
                     tail = (x1 - 6 + int(s0), y - 30 + int(ys[0]), x1 - 6 + int(s1) + 1, y - 30 + int(ys[-1]) + 1)
             if dot is None:                             # a full stop printed just above the rule's end
@@ -471,7 +481,9 @@ def find_blanks(o, H, cols, boxes, ytop, exclude, V=()):
                 e = o[top - 12:top - 1, x1 - 22:x1 + 8] < 130; f = o[top - 12:top - 2, x1 - 70:x1 - 24] < 130
                 if 3 <= e.sum() <= 40 and not f.any():
                     ys_, xs_ = np.where(e)
-                    if xs_.max() - xs_.min() < 10: dot = (x1 - 22 + int(xs_.min()), top - 12 + int(ys_.mean())); tail = None
+                    if xs_.max() - xs_.min() < 10:
+                        cx_, cy_ = x1 - 22 + int(xs_.min()), top - 12 + int(ys_.mean())
+                        if isolated_dot(o, cx_, cy_): dot = (cx_, cy_); tail = None
             out.append(dict(x0=int(x0), x1=int(x1), y=int(y), label=lab, dot=dot, tail=tail))
     return out
 

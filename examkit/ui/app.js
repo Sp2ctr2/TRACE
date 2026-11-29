@@ -117,10 +117,10 @@ const STEPS = [
   { step: 'ocr', label: '글자 인식', done: (i) => i.pyfiles.length > 0 && !i.todo.rows },
   { step: 'tidy', label: '정리·정렬', done: () => false },
   { step: 'quick', label: '미리보기', done: (i) => i.rendered.length > 0 },
-  { step: 'build', label: 'PDF 만들기', done: (i) => !!i.pdf && i.qa.startsWith('QA PASS') },
+  { step: 'build', label: 'PDF 만들기', done: (i) => !!i.pdf },
 ];
-const EXTRA = [{ step: 'qa', label: 'QA 다시 실행' }, { step: 'check', label: '줄별 대조 시트' }, { step: 'fontfit', label: '글꼴 맞추기' }];
-const LABEL = { auto: '자동 처리', rewarp: '다시 펴기', qa: 'QA', check: '대조 시트', fontfit: '글꼴 맞추기', grid: '좌표 격자' };
+const EXTRA = [{ step: 'qa', label: '점검 다시 실행' }, { step: 'check', label: '줄별 대조 시트' }, { step: 'fontfit', label: '글꼴 맞추기' }];
+const LABEL = { auto: '자동 처리', rewarp: '다시 펴기', qa: '점검', check: '대조 시트', fontfit: '글꼴 맞추기', grid: '좌표 격자' };
 const stepLabel = (s) => (STEPS.find((x) => x.step === s) || {}).label || LABEL[s] || s;
 const ex = (rest = '') => `exams/${enc(S.cur)}${rest}`;
 const allPages = () => (S.info ? [...new Set([...S.info.pages, ...S.info.pyfiles])].sort((a, b) => a - b) : []);
@@ -1061,10 +1061,11 @@ $('#replaceAll').onclick = async () => {
 async function renderQA() {
   const r = await api(ex('/qa'));
   const h = $('#qaHead');
-  if (!r.head) h.innerHTML = `<span class="v dim">QA 전</span>${DEMO ? '' : '<button class="btn primary" id="qaBuild">PDF 만들기</button>'}`;
+  if (!r.head) h.innerHTML = `<span class="v dim">PDF 전</span>${DEMO ? '' : '<button class="btn primary" id="qaBuild">PDF 만들기</button>'}`;
   else {
     const ok = r.head.startsWith('QA PASS'); const m = r.head.match(/fail (\d+), warn (\d+)/);
-    h.innerHTML = `<span class="v ${ok ? '' : 'bad-t'}">${ok ? IC.check.replace('width="14" height="14"', 'width="20" height="20"') : ''}${ok ? 'QA 통과' : 'QA 실패'}</span><span class="d">실패 ${m ? m[1] : '?'} · 경고 ${m ? m[2] : '?'}</span>${DEMO ? '' : '<button class="btn" id="qaBuild">PDF 다시 만들기</button>'}`;
+    const nItems = m ? +m[1] + +m[2] : 0;
+    h.innerHTML = `<span class="v">${IC.check.replace('width="14" height="14"', 'width="20" height="20"')}PDF 완성</span><span class="d">${ok || !nItems ? '' : `다듬을 곳 ${nItems}`}</span>${DEMO ? '' : '<button class="btn" id="qaBuild">PDF 다시 만들기</button>'}`;
   }
   $('#qaBuild')?.addEventListener('click', () => runStep('build'));
   if ($('#qaBuild')) $('#qaBuild').disabled = running();

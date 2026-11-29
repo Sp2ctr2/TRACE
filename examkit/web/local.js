@@ -365,7 +365,11 @@
       worker.onmessage = async (e) => {
         const m = e.data;
         if (m.type === 'progress') { last = m; if (ui) ui.set(m.text, m.pct); }
-        else if (m.type === 'ready') { Object.assign(timing, m.timing); res(); }
+        else if (m.type === 'ready') {
+          Object.assign(timing, m.timing); res();
+          // the engine stopped later (a phone out of memory): a fresh page, which resumes the job where it was
+          worker.onerror = () => { try { sessionStorage.setItem('ek.crash', String(Date.now())); } catch (err) { /* */ } location.reload(); };
+        }
         else if (m.type === 'full') {
           if (m.error) fullFail(new Error(m.error)); else { Object.assign(timing, m.timing); fullDone(); setTimeout(prefetchOcr, 3000); }
         }

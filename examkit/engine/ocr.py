@@ -1156,6 +1156,14 @@ def fill(n):
             parts = l[1:].split(); blk = (parts[0], *map(int, parts[1:5])); continue
         m = PH_RE.search(l)
         if m and blk is not None:
+            tb = re.match(r'^\{[^}]*\btab=([\d./]+)', l)       # {tab=..} (ek layout: table cells, choices side by side):
+            if tb:                                              # each cell read on its own, joined with ' ¦ '
+                xs = [float(v) for v in tb.group(1).split('/') if v]
+                cells = list(zip([blk[1]] + [x - 2 for x in xs], [x - 18 for x in xs] + [blk[2]]))
+                where[i] = []
+                for a_, c_ in cells:
+                    if c_ - a_ > 8: where[i].append(len(reqs)); reqs.append((int(a_), int(c_), int(m.group(2))))
+                continue
             where[i] = len(reqs); reqs.append((blk[1], blk[2], int(m.group(2))))
     CONF.clear(); MARKS.clear(); WEIGHTS.clear(); LMCH.clear(); texts = ocr_strips(n, reqs)
     if len(LMCH) == len(texts): texts = keep_own_words(texts, LMCH)
@@ -1170,6 +1178,14 @@ def fill(n):
             out.append(l); continue
         m = PH_RE.search(l)
         if not m or blk is None: out.append(l); continue
+        if isinstance(where[i], list):                          # cells: their texts joined, the lowest confidence
+            ks = where[i]; cs = [re.sub(r'[\s|ㅣ]+$', '', texts[k]).strip() for k in ks]
+            while cs and not cs[-1]: cs.pop()                    # empty cells at the end: no separator left dangling
+            t = ' ¦ '.join(cs) if any(cs) else ''; conf = min([CONF[k] for k, c in zip(ks, cs) if c] or [-1])
+            txt = re.sub(r'\s*¦\s*', ' ¦ ', fix_line(t, state)) if t else ''
+            if not txt.strip(): txt = '«OCR 실패 — 직접 입력»'
+            elif conf < LOWCONF: txt = f'«OCR? {txt}»'
+            out.append(l[:m.start()] + txt + l[m.end():]); touched.add(blk[0]); filled += 1; continue
         t = re.sub(r'[\s|ㅣ]+$', '', texts[where[i]]).strip(); conf = CONF[where[i]]
         tail = l[m.end():]
         if tail.rstrip().endswith('»[?점]'):                    # the right-aligned [N점] is a separate label
